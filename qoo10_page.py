@@ -1,0 +1,338 @@
+"""Streamlit Qoo10 상품 검색 및 리뷰 분석 데모."""
+
+from dataclasses import replace
+
+import streamlit as st
+
+from intake import BATCH_SIZE, CollectionMetadata, guess_column, read_comment_file, records_from_dataframe
+from qoo10 import (
+    PERSONAS,
+    Listing,
+    analyze_reviews,
+    group_listings,
+    persona_result,
+    product_id,
+    product_reviews,
+    report_from_payload,
+    saved_search_products,
+    search_url,
+    translate_query,
+)
+
+
+REVIEW_SEPARATORS = {"line": "한 줄마다 리뷰 한 건", "auto": "Qoo10 별점·날짜 또는 빈 줄로 구분"}
+SKINCARE_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/Mobile/Bestsellers/Default.aspx?category=120000012&group_code=2"
+SKINCARE_RANKING_CHECKED_ON = "2026-12-07"
+SKINCARE_RANKING_PRODUCTS = (
+    ("시크스킨 6IN1 TOX 볼륨 앰플 마스크 5매", "1133540026"),
+    ("아누아 배리어 리부트 크림 100mL", "1204422003"),
+    ("메디큐브 플라센타 콜라겐 크림 50mL", "1201666714"),
+    ("온슬로 레티날 팔자주름 패치 40매 2박스", "1155423201"),
+    ("바이오힐보 NAD 프리즈셀 글로우 부스트 크림 50mL", "1184844785"),
+)
+SAMPLE_LISTINGS = [
+    Listing("데모 상점 가", "데모 뷰티", "수분 세럼", "30mL", 1, "기본", "https://www.qoo10.jp/item/1",
+            "乾燥が気になり、保湿力に期待して買いました。\n香りが強いと感じました。\n軽い使い心地を期待して注文しました。"),
+    Listing("데모 상점 나", "데모 뷰티", "수분 세럼", "30mL", 1, "기본", "https://www.qoo10.jp/item/2",
+            "保湿できそうだったので購入しました。\n香りが強くて、毎日は使いにくいです。\n配送が予定より遅かったです。"),
+    Listing("데모 상점 가", "데모 뷰티", "수분 세럼", "50mL", 1, "기본", "https://www.qoo10.jp/item/3",
+            "たっぷり使いたくて50mLを選びました。"),
+    Listing("데모 상점 나", "데모 뷰티", "수분 세럼", "30mL", 2, "기본", "https://www.qoo10.jp/item/4",
+            "割引のある2本セットにしました。"),
+]
+
+SAMPLE_REPORTS = {
+    (30, 1): {
+        "purchase_reasons": [
+            {"label": "보습 기대", "review_ids": [1, 4], "evidence_id": 1,
+             "translation": "건조함이 신경 쓰여 보습력을 기대하고 샀어요."},
+            {"label": "가벼운 사용감 기대", "review_ids": [3], "evidence_id": 3,
+             "translation": "가볍게 발릴 것 같아서 주문했어요."},
+        ],
+        "complaints": [
+            {"label": "향이 강함", "review_ids": [2, 5], "evidence_id": 2,
+             "translation": "향이 강하다고 느꼈어요."},
+        ],
+    },
+    (50, 1): {
+        "purchase_reasons": [{"label": "넉넉한 용량", "review_ids": [1], "evidence_id": 1,
+                              "translation": "넉넉하게 쓰고 싶어서 50mL를 골랐어요."}],
+        "complaints": [],
+    },
+    (30, 2): {
+        "purchase_reasons": [{"label": "묶음 할인", "review_ids": [1], "evidence_id": 1,
+                              "translation": "할인이 적용된 두 병 세트로 골랐어요."}],
+        "complaints": [],
+    },
+}
+
+
+def _render_product_url() -> None:
+    st.subheader("상품 URL로 열기")
+    with st.form("qoo10_open_product"):
+        url = st.text_input("큐텐재팬 상품 상세 URL", max_chars=2000).strip()
+        submitted = st.form_submit_button("상품 주소 확인")
+    if submitted:
+        st.session_state.pop("qoo10_open_url", None)
+        try:
+            product_id(url)
+        except ValueError as error:
+            st.warning(str(error))
+        else:
+            st.session_state["qoo10_open_url"] = url
+    if url and st.session_state.get("qoo10_open_url") == url:
+        st.link_button("상품 상세 열기", url)
+
+
+def _render_ranked_product_reviews() -> None:
+    selected = st.selectbox(
+        "리뷰를 볼 랭킹 상품",
+        range(len(SKINCARE_RANKING_PRODUCTS)),
+        index=None,
+        format_func=lambda index: f"{index + 1}위 {SKINCARE_RANKING_PRODUCTS[index][0]}",
+        placeholder="상품을 하나 선택해 주세요.",
+        key="qoo10_ranked_review_product",
+    )
+    if selected is None:
+        return
+
+    name, item_id = SKINCARE_RANKING_PRODUCTS[selected]
+    url = f"https://www.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode={item_id}"
+    st.link_button("선택한 상품 상세 열기", url)
+    uploaded = st.file_uploader(
+        "일본어 리뷰 파일",
+        type=["xlsx", "csv"],
+        max_upload_size=20,
+        help="QSM에서 받은 XLSX 또는 사용 권한이 있는 XLSX·CSV 파일을 올려 주세요.",
+        key=f"qoo10_ranked_review_file_{item_id}",
+    )
+    if uploaded is None:
+        st.info("선택한 상품의 리뷰 파일을 올리면 일본어 원문을 최대 50건 표시합니다.")
+        return
+
+    try:
+        frame = read_comment_file(uploaded.name, uploaded.getvalue())
+    except ValueError as error:
+        st.warning(str(error))
+        return
+    if frame.empty:
+        st.info("리뷰 0건 표시 · 파일에 읽을 수 있는 리뷰가 없습니다.")
+        return
+
+    columns = list(frame.columns)
+    widget_key = f"{item_id}_{uploaded.file_id}"
+    text_default = guess_column(columns, ("レビュー内容", "レビュー本文", "レビュー", "리뷰 본문", "리뷰", "review_text", "review"))
+    item_default = guess_column(columns, ("商品番号", "商品コード", "상품번호", "상품코드", "goodscode", "item_id", "product_id"))
+    text_column = st.selectbox(
+        "리뷰 원문 열", columns, index=columns.index(text_default) if text_default is not None else None,
+        key=f"qoo10_ranked_review_text_{widget_key}",
+    )
+    item_column = st.selectbox(
+        "상품 번호 열", columns, index=columns.index(item_default) if item_default is not None else None,
+        help=f"큐텐재팬 상품 번호 {item_id}에 해당하는 행만 표시합니다. 상품 번호가 없으면 아래에서 파일의 범위를 확인해 주세요.",
+        key=f"qoo10_ranked_review_item_{widget_key}",
+    )
+    if text_column is None:
+        return
+    if item_column is None:
+        if not st.checkbox("파일의 리뷰가 모두 선택한 상품에 해당합니다.", key=f"qoo10_ranked_review_scope_{widget_key}"):
+            return
+    else:
+        item_numbers = frame[item_column].astype("string").str.strip().str.replace(r"\.0+$", "", regex=True)
+        frame = frame.loc[item_numbers.eq(item_id).fillna(False)]
+
+    metadata = CollectionMetadata(source="Qoo10", source_url=url, industry="뷰티", product_name=name)
+    try:
+        records = records_from_dataframe(frame, metadata, text_column=text_column).records[:BATCH_SIZE]
+    except ValueError as error:
+        st.warning(str(error))
+        return
+    st.caption(f"리뷰 {len(records)}건 표시")
+    if not records:
+        st.info("선택한 상품과 일치하는 리뷰 원문이 없습니다. 상품 번호와 리뷰 원문 열을 확인해 주세요.")
+    for index, record in enumerate(records, start=1):
+        st.text(f"{index}. {record.original_text}")
+
+
+def _render_search(model, run_feature) -> None:
+    st.subheader("한국어로 상품 검색")
+    with st.form("qoo10_search"):
+        query = st.text_input("한국어 상품 검색어", placeholder="예: 스킨케어, 네오젠 레티놀 세럼 30mL", max_chars=100).strip()
+        submitted = st.form_submit_button("일본어로 검색")
+    if submitted:
+        st.session_state.pop("qoo10_search_result", None)
+        if not query:
+            st.warning("한국어 상품 검색어를 입력해 주세요.")
+        elif query == "스킨케어":
+            st.session_state["qoo10_search_result"] = (query, "スキンケア")
+        else:
+            keyword = run_feature(translate_query, query, model=model)
+            if keyword:
+                st.session_state["qoo10_search_result"] = (query, keyword)
+
+    result = st.session_state.get("qoo10_search_result")
+    if result and result[0] == query:
+        _, keyword = result
+        st.text(f"일본어 검색어  {keyword}")
+        if query == "스킨케어":
+            st.subheader("큐텐재팬 스킨케어 랭킹 1~5위")
+            st.caption(f"순위 확인일 {SKINCARE_RANKING_CHECKED_ON} · 데모용으로 기록한 순위입니다.")
+            for rank, (name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
+                url = f"https://www.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode={item_id}"
+                st.link_button(f"{rank}위 {name}", url)
+            st.link_button("큐텐재팬 공식 랭킹 열기", SKINCARE_RANKING_URL)
+            _render_ranked_product_reviews()
+            return
+
+        st.link_button("큐텐재팬에서 검색 열기", search_url(keyword))
+        st.caption("큐텐재팬 검색 페이지에서 Ctrl+S로 HTML 파일을 저장해 올리면, 저장된 순서대로 상품을 최대 5개 표시합니다.")
+        saved_page = st.file_uploader(
+            "저장한 큐텐재팬 검색 페이지",
+            type=["html", "htm"],
+            max_upload_size=10,
+            key=f"qoo10_saved_search_{keyword}",
+        )
+        if saved_page is not None:
+            try:
+                products = saved_search_products(saved_page.getvalue().decode("utf-8-sig"))
+            except UnicodeError:
+                st.warning("검색 페이지를 UTF-8 HTML 파일로 저장해 주세요.")
+                return
+            if not products:
+                st.info("저장한 페이지에서 상품 링크를 찾지 못했습니다. 큐텐재팬 검색 결과 페이지를 확인해 주세요.")
+            for index, (name, url) in enumerate(products, start=1):
+                st.text(f"{index}. {name}")
+                st.link_button(f"{index}번 상품 상세 열기", url)
+
+
+def _register_listing(listings: dict) -> None:
+    with st.expander("판매글 등록", expanded=not listings):
+        st.caption("Qoo10에서 찾은 판매글의 상세 URL을 등록하세요. 같은 상품은 판매점이 달라도 브랜드·표준 상품명·규격·수량·옵션을 같은 값으로 입력하세요.")
+        with st.form("qoo10_listing"):
+            url = st.text_input("Qoo10 일본 상품 상세 URL", max_chars=2000).strip()
+            left, right = st.columns(2)
+            with left:
+                seller = st.text_input("판매점", max_chars=100).strip()
+                name = st.text_input("표준 상품명", max_chars=100).strip()
+                quantity = st.number_input("묶음 수량", min_value=1, value=1, step=1)
+            with right:
+                brand = st.text_input("브랜드", max_chars=100).strip()
+                spec = st.text_input("용량·규격", placeholder="예: 30mL", max_chars=60).strip()
+                option = st.text_input("옵션", placeholder="예: 무향 (옵션이 없으면 비워 두세요)", max_chars=60).strip()
+            submitted = st.form_submit_button("판매글 저장")
+        if submitted:
+            try:
+                listing = Listing(seller, brand, name, spec, quantity, option, url)
+            except ValueError as error:
+                st.warning(str(error))
+            else:
+                key = (listing.product_key, listing.item_id)
+                previous = listings.get(key)
+                if previous:
+                    listing = replace(listing, review_text=previous.review_text, review_separator=previous.review_separator)
+                listings[key] = listing
+                st.success("판매글을 저장했습니다.")
+
+
+def _render_listings(selected: list[Listing], registered: dict, sample_mode: bool) -> None:
+    with st.expander(f"판매글 {len(selected)}개 · 리뷰 원문", expanded=not sample_mode):
+        for listing in selected:
+            st.write(listing.seller)
+            if sample_mode:
+                st.text(listing.review_text)
+                continue
+            st.link_button("Qoo10 상품 상세 열기", listing.url)
+            key = (listing.product_key, listing.item_id)
+            with st.form(f"qoo10_reviews_{key}"):
+                separator = st.selectbox(
+                    "리뷰 구분", list(REVIEW_SEPARATORS), format_func=REVIEW_SEPARATORS.__getitem__,
+                    index=list(REVIEW_SEPARATORS).index(listing.review_separator),
+                )
+                review_text = st.text_area(
+                    "일본어 리뷰 원문", listing.review_text, max_chars=15000,
+                    help="여러 줄로 된 리뷰는 별점·날짜 또는 빈 줄로 구분해 붙여 넣으세요.",
+                )
+                if st.form_submit_button("이 판매글 리뷰 저장"):
+                    registered[key] = replace(listing, review_text=review_text.strip(), review_separator=separator)
+                    st.rerun()
+
+
+def _render_topics(title, topics, review_count, sample_mode) -> None:
+    st.markdown(f"#### {title}")
+    if not topics:
+        st.caption("해당하는 리뷰가 없습니다.")
+    for topic in topics:
+        st.text(f"{topic.label} · {topic.count}건")
+        st.progress(topic.count / review_count)
+        with st.expander("대표 리뷰 보기"):
+            st.caption("일본어 원문")
+            st.text(topic.evidence.original_text)
+            st.caption("한국어 번역")
+            st.text(topic.translation)
+            if not sample_mode:
+                st.link_button("출처 판매글 열기", topic.evidence.source_url)
+
+
+def render_qoo10_page(*, model, run_feature) -> None:
+    st.title("Qoo10 상품 분석")
+    _render_product_url()
+    _render_search(model, run_feature)
+    st.divider()
+    mode = st.radio("사용할 데이터", ("가상 데모", "내 판매글"), horizontal=True, key="qoo10_mode")
+    sample_mode = mode == "가상 데모"
+    registered = st.session_state.setdefault("qoo10_listings", {})
+    if sample_mode:
+        st.caption("가상의 상품과 리뷰로 세 페르소나의 결과를 확인할 수 있습니다.")
+        listings = SAMPLE_LISTINGS
+    else:
+        st.caption("등록한 판매글과 리뷰는 현재 브라우저 세션에 보관됩니다.")
+        _register_listing(registered)
+        listings = list(registered.values())
+
+    groups = group_listings(listings)
+    if not groups:
+        st.info("상품을 고르려면 Qoo10 판매글을 먼저 등록해 주세요.")
+        return
+
+    st.subheader("상품 선택")
+    selected_key = st.selectbox(
+        "동일 상품 그룹", list(groups), key=f"qoo10_product_{mode}",
+        format_func=lambda key: f"{groups[key][0].title} · 판매글 {len(groups[key])}개",
+    )
+    selected = groups[selected_key]
+    _render_listings(selected, registered, sample_mode)
+    reviews = product_reviews(selected)
+
+    persona = st.radio("결과를 전할 페르소나", PERSONAS, horizontal=True, key="qoo10_persona")
+    snapshot = (mode, tuple(selected))
+    if st.button("이 상품 리뷰 분석", type="primary", disabled=not reviews):
+        st.session_state.pop("qoo10_report", None)
+        if sample_mode:
+            listing = selected[0]
+            capacity = int(listing.spec.removesuffix("mL"))
+            report = report_from_payload(SAMPLE_REPORTS[(capacity, listing.quantity)], reviews)
+        elif len(reviews) > BATCH_SIZE or sum(len(review.original_text) for review in reviews) > 15000:
+            st.warning(f"상품별 리뷰는 {BATCH_SIZE}건, 원문 합계 15,000자까지 분석할 수 있습니다.")
+            report = None
+        else:
+            report = run_feature(analyze_reviews, reviews, model=model)
+        if report is not None:
+            st.session_state["qoo10_report"] = (snapshot, report)
+
+    if not reviews:
+        st.info("분석하려면 선택한 상품의 판매글에 일본어 리뷰를 저장해 주세요.")
+    saved = st.session_state.get("qoo10_report")
+    if not saved or saved[0] != snapshot:
+        return
+    report = saved[1]
+    st.divider()
+    st.subheader(f"분석 결과 · 리뷰 {len(reviews)}건")
+    with st.chat_message("assistant"):
+        st.markdown(f"**{persona}**")
+        st.text(persona_result(report, persona))
+    st.caption("구매 동기가 직접 드러난 리뷰를 집계합니다. 한 리뷰는 여러 주제에 포함될 수 있으며, 반복 불만은 2건 이상일 때 표시합니다.")
+    left, right = st.columns(2)
+    with left:
+        _render_topics("구매 이유", report.purchase_reasons, len(reviews), sample_mode)
+    with right:
+        _render_topics("반복 불만", report.complaints, len(reviews), sample_mode)

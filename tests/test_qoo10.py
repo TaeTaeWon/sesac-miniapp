@@ -1,0 +1,188 @@
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
+
+from qoo10 import (
+    Listing,
+    analyze_reviews,
+    group_listings,
+    persona_result,
+    product_reviews,
+    search_url,
+    translate_query,
+)
+
+
+class Qoo10Tests(unittest.TestCase):
+    def test_direct_product_link_does_not_require_listing_registration(self):
+        from qoo10_page import _render_product_url
+
+        for url in (
+            "https://www.qoo10.jp/gmkt.inc/Goods/Goods.aspx?goodscode=1030985255",
+            "https://www.qoo10.jp/g/1030985255",
+        ):
+            with self.subTest(url=url), patch("qoo10_page.st") as ui:
+                ui.session_state = {}
+                ui.text_input.return_value = url
+                _render_product_url()
+                ui.form_submit_button.return_value = False
+                _render_product_url()
+                self.assertEqual(ui.link_button.call_count, 2)
+                ui.link_button.assert_called_with("상품 상세 열기", url)
+        for invalid_url in ("", "https://www.qoo10.jp.example.com/item/1001", search_url("スキンケア")):
+            with self.subTest(url=invalid_url), patch("qoo10_page.st") as ui:
+                ui.session_state = {"qoo10_open_url": url}
+                ui.text_input.return_value = invalid_url
+                _render_product_url()
+                ui.link_button.assert_not_called()
+                self.assertIn("상품 상세 URL", ui.warning.call_args.args[0])
+
+    def test_search_uses_encoded_solar_keyword(self):
+        response = {"choices": [{"message": {"content": '{"keyword":"保湿美容液 & 30mL"}'}}]}
+        with patch("qoo10.chat", return_value=response) as solar:
+            keyword = translate_query("수분 세럼 30mL", model="demo-model")
+        self.assertEqual(solar.call_args.kwargs["model"], "demo-model")
+        self.assertEqual(parse_qs(urlsplit(search_url(keyword)).query)["keyword"], ["保湿美容液 & 30mL"])
+
+    def test_saved_search_results_keep_order_and_only_first_five_unique_products(self):
+        from qoo10 import saved_search_products
+
+        html = """
+            <a href="/item/999">おすすめ</a>
+            <table><caption>Goods Item List</caption>
+            <tr><td><a href="/item/1001"><img alt="商品写真"></a>
+            <a href="/item/美容液/1001"><strong>保湿</strong>美容液 &amp; 30mL</a>
+            <a href="/gmkt.inc/Goods/Goods.aspx?goodscode=1001">同じ商品</a>
+            <a href="//external.example/item/1002">別のサイト</a></td></tr></table>
+            <table><thead><tr><th>商品名</th></tr></thead><tbody>
+        """ + "".join(
+            f'<tr><td><a href="/item/{item}">化粧品 {item}</a></td></tr>' for item in range(1002, 1007)
+        ) + "</tbody></table>"
+        products = saved_search_products(html)
+        self.assertEqual(products[0], ("保湿美容液 & 30mL", "https://www.qoo10.jp/item/美容液/1001"))
+        self.assertEqual([url.rsplit("/", 1)[-1] for _, url in products], [str(i) for i in range(1001, 1006)])
+        self.assertEqual(saved_search_products("<title>アクセス制限に関するご案内</title>"), [])
+
+    def test_search_shows_translated_keyword_and_official_search_link(self):
+        from qoo10_page import _render_search
+
+        for query, keyword in (("수분 세럼", "保湿美容液"), ("네오젠 레티놀 세럼 30mL", "ネオゼン レチノールセラム 30mL")):
+            with self.subTest(query=query), patch("qoo10_page.st") as ui:
+                ui.session_state = {}
+                ui.text_input.return_value = query
+                ui.form_submit_button.return_value = True
+                ui.file_uploader.return_value = None
+                with patch("qoo10_page.translate_query", return_value=keyword) as translate:
+                    _render_search("demo-model", lambda feature, *args, **kwargs: feature(*args, **kwargs))
+                translate.assert_called_once_with(query, model="demo-model")
+                ui.link_button.assert_called_once_with("큐텐재팬에서 검색 열기", search_url(keyword))
+                self.assertIn(keyword, ui.text.call_args.args[0])
+
+    def test_skincare_search_shows_dated_official_top_five_without_upload(self):
+        from qoo10_page import _render_search
+
+        with patch("qoo10_page.st") as ui:
+            ui.session_state = {}
+            ui.text_input.return_value = " 스킨케어 "
+            ui.form_submit_button.return_value = True
+            ui.file_uploader.return_value = None
+            ui.selectbox.return_value = None
+            run_feature = Mock(return_value="スキンケア")
+            _render_search("demo-model", run_feature)
+
+            run_feature.assert_not_called()
+            ui.file_uploader.assert_not_called()
+            self.assertIn("2026-12-07", ui.caption.call_args.args[0])
+            self.assertEqual(
+                [parse_qs(urlsplit(call.args[1]).query).get("goodscode") for call in ui.link_button.call_args_list],
+                [["1133540026"], ["1204422003"], ["1201666714"], ["1155423201"], ["1184844785"], None],
+            )
+            self.assertEqual([call.args[0].split()[0] for call in ui.link_button.call_args_list[:5]],
+                             ["1위", "2위", "3위", "4위", "5위"])
+
+    def test_ranked_review_file_only_displays_matching_nonblank_reviews_up_to_fifty(self):
+        from qoo10_page import _render_ranked_product_reviews
+
+        for total in (2, 54):
+            with self.subTest(total=total), patch("qoo10_page.st") as ui:
+                ui.selectbox.side_effect = [0, "レビュー内容", "商品番号"]
+                upload = ui.file_uploader.return_value
+                upload.name = "reviews.csv"
+                upload.file_id = "reviews"
+                rows = ["商品番号,レビュー内容", "1204422003,別の商品のレビュー", "1133540026,"]
+                rows.extend(f'1133540026,"日本語レビュー {index + 1}\n原文の2行目"' for index in range(total))
+                upload.getvalue.return_value = "\n".join(rows).encode("utf-8")
+                _render_ranked_product_reviews()
+
+                count = min(total, 50)
+                self.assertEqual(ui.caption.call_args_list[-1].args[0], f"리뷰 {count}건 표시")
+                self.assertEqual(ui.text.call_count, count)
+                self.assertEqual(ui.text.call_args_list[0].args[0], "1. 日本語レビュー 1\n原文の2行目")
+                self.assertNotIn("別の商品のレビュー", str(ui.text.call_args_list))
+                self.assertIn("goodscode=1133540026", ui.link_button.call_args.args[1])
+
+    def test_ranked_review_file_without_product_column_needs_confirmation(self):
+        from qoo10_page import _render_ranked_product_reviews
+
+        with patch("qoo10_page.st") as ui:
+            upload = ui.file_uploader.return_value
+            upload.name = "reviews.csv"
+            upload.file_id = "reviews"
+            upload.getvalue.return_value = "レビュー内容\n使いやすかったです。".encode("utf-8")
+            ui.selectbox.side_effect = [1, "レビュー内容", None, 1, "レビュー内容", None]
+            ui.checkbox.side_effect = [False, True]
+            _render_ranked_product_reviews()
+            ui.text.assert_not_called()
+            _render_ranked_product_reviews()
+            ui.text.assert_called_once_with("1. 使いやすかったです。")
+
+    def test_product_groups_keep_capacity_quantity_and_options_separate(self):
+        listings = [
+            Listing("상점 가", "샘플", "수분 세럼", "30 mL", 1, "무향", "https://www.qoo10.jp/item/1001"),
+            Listing("상점 나", "샘플", "수분 세럼", "３０ｍＬ", 1, "무향", "https://www.qoo10.jp/item/1002"),
+            Listing("상점 나", "샘플", "수분 세럼", "50mL", 1, "무향", "https://www.qoo10.jp/item/1003"),
+            Listing("상점 다", "샘플", "수분 세럼", "30mL", 2, "무향", "https://www.qoo10.jp/item/1004"),
+            Listing("상점 다", "샘플", "수분 세럼", "30mL", 1, "유향", "https://www.qoo10.jp/item/1005"),
+        ]
+        self.assertEqual([len(group) for group in group_listings(listings).values()], [2, 1, 1, 1])
+        with self.assertRaises(ValueError):
+            Listing("상점 가", "샘플", "수분 세럼", "30mL", 1, "무향", "https://www.qoo10.jp.example.com/item/1001")
+
+    def test_review_counts_and_sources_use_selected_product_only(self):
+        listings = [
+            Listing("상점 가", "샘플", "수분 세럼", "30mL", 1, "기본", "https://www.qoo10.jp/item/1001", "香りが強いです。\n保湿力に期待して買いました。"),
+            Listing("상점 나", "샘플", "수분 세럼", "30mL", 1, "기본", "https://www.qoo10.jp/item/1002", "香りが強いです。"),
+            Listing("상점 나", "샘플", "수분 세럼", "50mL", 1, "기본", "https://www.qoo10.jp/item/1003", "軽いです。"),
+        ]
+        group = next(iter(group_listings(listings).values()))
+        reviews = product_reviews(group)
+        content = '''{"purchase_reasons":[{"label":"보습 기대","review_ids":[2],"evidence_id":2,"translation":"보습력을 기대하고 샀어요."}],"complaints":[{"label":"향이 강함","review_ids":[1,1,3],"evidence_id":3,"translation":"향이 강해요."},{"label":"배송 지연","review_ids":[1],"evidence_id":1,"translation":"배송이 늦어요."}]}'''
+        response = {"choices": [{"message": {"content": content}}]}
+        with patch("qoo10.chat", return_value=response) as solar:
+            report = analyze_reviews(reviews, model="demo-model")
+        self.assertNotIn("軽いです。", solar.call_args.args[0][1]["content"])
+        self.assertEqual([(topic.label, topic.count) for topic in report.complaints], [("향이 강함", 2)])
+        self.assertEqual(report.complaints[0].evidence.source_url, listings[1].url)
+        self.assertEqual(report.purchase_reasons[0].evidence.original_text, "保湿力に期待して買いました。")
+        personas = ("첫 구매를 고민하는 쇼퍼", "상품 개선 담당자", "리뷰 탐정")
+        self.assertEqual(len({persona_result(report, persona) for persona in personas}), 3)
+
+    def test_invalid_review_reference_is_rejected_and_empty_skips_solar(self):
+        listing = Listing("상점 가", "샘플", "수분 세럼", "30mL", 1, "기본", "https://www.qoo10.jp/item/1001", "香りが強いです。")
+        content = '{"purchase_reasons":[{"label":"보습","review_ids":[2],"evidence_id":2,"translation":"보습"}],"complaints":[]}'
+        with patch("qoo10.chat", return_value={"choices": [{"message": {"content": content}}]}) as solar:
+            with self.assertRaises(ValueError):
+                analyze_reviews([], model="demo-model")
+            solar.assert_not_called()
+            with self.assertRaises(ValueError):
+                analyze_reviews(product_reviews([listing]), model="demo-model")
+
+    def test_copied_qoo10_review_blocks_keep_multiline_text_together(self):
+        listing = Listing(
+            "상점 가", "샘플", "수분 세럼", "30mL", 1, "기본", "https://www.qoo10.jp/item/1001",
+            "5/5 2026.12.01\n香りが強いです。\n少し苦手です。\n5/5 2026.12.02\n保湿が良いです。",
+            review_separator="auto",
+        )
+        reviews = product_reviews([listing])
+        self.assertEqual(len(reviews), 2)
+        self.assertEqual(reviews[0].original_text, "香りが強いです。\n少し苦手です。")
