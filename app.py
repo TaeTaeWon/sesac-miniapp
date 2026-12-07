@@ -2,6 +2,7 @@
 # 실행: uv run streamlit run app.py
 # "바꿀 자리" 주석 세 곳을 내 주제에 맞게 바꿉니다.
 import os
+from pathlib import Path
 
 import pandas as pd
 import requests
@@ -408,13 +409,13 @@ def _render_input_page() -> None:
 
     with paste_tab:
         with st.expander("테스트용 가상 데이터 (실제 사이트에서 가져온 댓글이 아님)"):
-            st.caption("아래 여섯 문장은 입력 화면 테스트용 가상 예시입니다. 실제 리뷰 검증이나 분석에 사용하지 마세요.")
-            sample_path = os.path.join(os.path.dirname(__file__), "data", "sample_comments.csv")
-            if st.button("가상 댓글 6건 예시 불러오기", key="load_demo_comments"):
-                sample = read_comment_file("sample_comments.csv", open(sample_path, "rb").read())
-                st.session_state["comment_text"] = "\n".join(sample["text"].astype(str).tolist())
-                st.session_state["paste_separator"] = "한 줄마다 댓글 하나"
-                st.rerun()
+            st.caption("가상 댓글 6건을 미리보기로 확인할 수 있습니다.")
+            sample_path = Path(__file__).with_name("data") / "sample_comments.csv"
+            try:
+                sample = read_comment_file(sample_path.name, sample_path.read_bytes())
+                st.text("\n".join(sample["text"].dropna().astype(str)))
+            except (OSError, ValueError, KeyError):
+                st.info("가상 댓글 미리보기를 불러오지 못했습니다.")
         paste_separator = st.radio(
             "댓글 구분 방식",
             list(TEXT_SEPARATORS),
@@ -429,14 +430,17 @@ def _render_input_page() -> None:
             help="자동 구분이 원문과 다르면 댓글 사이에 ---를 한 줄씩 넣고 ‘--- 줄에서만 나누기’를 선택하세요.",
         )
         if st.button("댓글을 50건씩 나눠 검토", type="primary", key="queue_pasted"):
-            metadata = _current_metadata()
-            if metadata:
-                separator = TEXT_SEPARATORS[paste_separator]
-                records = build_records_from_text(comment_text or "", metadata, separator=separator)
-                duplicates = len(records) - len({record.original_text for record in records})
-                if duplicates:
-                    st.warning(f"같은 문구가 {duplicates}번 반복됩니다. 작성자가 다를 수 있어 자동 제거하지 않았습니다.")
-                _queue_records(records, label="직접 붙여넣기")
+            if not comment_text.strip():
+                st.warning("댓글 본문을 입력해 주세요.")
+            else:
+                metadata = _current_metadata()
+                if metadata:
+                    separator = TEXT_SEPARATORS[paste_separator]
+                    records = build_records_from_text(comment_text, metadata, separator=separator)
+                    duplicates = len(records) - len({record.original_text for record in records})
+                    if duplicates:
+                        st.warning(f"같은 문구가 {duplicates}번 반복됩니다. 작성자가 다를 수 있어 자동 제거하지 않았습니다.")
+                    _queue_records(records, label="직접 붙여넣기")
 
     with file_tab:
         uploaded = st.file_uploader("댓글 파일 선택", type=["csv", "xlsx"], key="comment_file")

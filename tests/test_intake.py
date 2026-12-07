@@ -1,8 +1,10 @@
 import io
+from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
 import requests
+from streamlit.testing.v1 import AppTest
 
 from collectors import fetch_youtube_comments, fetch_x_recent
 from intake import (
@@ -15,6 +17,56 @@ from intake import (
     read_comment_file,
     split_batches,
 )
+
+
+class IntakeScreenTests(unittest.TestCase):
+    def setUp(self):
+        dotenv = patch("dotenv.load_dotenv")
+        dotenv.start()
+        self.addCleanup(dotenv.stop)
+        self.app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"))
+        self.app.query_params["view"] = "development"
+        self.app.run()
+        self.assertFalse(self.app.exception)
+
+    def test_sample_preview_preserves_entered_comment_and_separator(self):
+        self.app.text_area(key="comment_text").set_value("実際に使った感想です。")
+        self.app.radio(key="paste_separator").set_value("빈 줄마다 댓글 하나").run()
+        for button in self.app.button:
+            if button.key == "load_demo_comments":
+                button.click().run()
+                break
+
+        self.assertEqual(self.app.text_area(key="comment_text").value, "実際に使った感想です。")
+        self.assertEqual(self.app.radio(key="paste_separator").value, "빈 줄마다 댓글 하나")
+        preview = next(item for item in self.app.expander if "가상 데이터" in item.label)
+        self.assertTrue(any(sample.value.strip() for sample in preview.text))
+        self.app.button(key="queue_pasted").click().run()
+        batches = self.app.session_state["collection_state"]["batches"]
+        self.assertEqual([record.original_text for batch in batches for record in batch], ["実際に使った感想です。"])
+
+    def test_blank_paste_skips_record_creation_and_prompts_for_text(self):
+        for value in ("", "  \n\t "):
+            with self.subTest(value=value), patch("intake.build_records_from_text") as build_records:
+                self.app.text_area(key="comment_text").set_value(value)
+                self.app.button(key="queue_pasted").click().run()
+                self.assertFalse(self.app.exception)
+                build_records.assert_not_called()
+                self.assertTrue(any(item.value == "댓글 본문을 입력해 주세요." for item in self.app.warning))
+
+    def test_malformed_upload_uses_korean_error_and_valid_file_recovers(self):
+        uploader = self.app.file_uploader(key="comment_file")
+        uploader.set_value(("comments.csv", b'text\nvalid\n"unclosed', "text/csv")).run()
+        self.assertFalse(self.app.exception)
+        self.assertTrue(any("파일 형식이나 내용을 확인해 주세요" in item.value for item in self.app.error))
+        self.assertFalse(any(item.key == "file_text_column" for item in self.app.selectbox))
+
+        self.app.file_uploader(key="comment_file").set_value(
+            ("comments.csv", "text\n確認できました。\n".encode(), "text/csv")
+        ).run()
+        self.assertFalse(self.app.exception)
+        self.assertFalse(self.app.error)
+        self.assertEqual(self.app.selectbox(key="file_text_column").value, "text")
 
 
 class IntakeTests(unittest.TestCase):

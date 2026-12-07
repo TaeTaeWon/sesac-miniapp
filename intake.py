@@ -164,23 +164,23 @@ def read_comment_file(file_name: str, file_bytes: bytes) -> pd.DataFrame:
         raise ValueError("파일이 20MB를 넘습니다. 파일을 나누어 올려 주세요.")
 
     extension = file_name.lower().rsplit(".", 1)[-1] if "." in file_name else ""
+    if extension not in {"csv", "xlsx"}:
+        raise ValueError("지원하지 않는 파일 형식입니다. CSV 또는 XLSX 파일을 올려 주세요.")
+
     try:
-        if extension == "csv":
-            last_error: Exception | None = None
-            for encoding in ("utf-8-sig", "cp932"):
-                try:
-                    return pd.read_csv(io.BytesIO(file_bytes), encoding=encoding)
-                except UnicodeDecodeError as error:
-                    last_error = error
-            raise ValueError("CSV 인코딩을 읽을 수 없습니다. UTF-8 또는 일본어 CSV로 저장해 주세요.") from last_error
         if extension == "xlsx":
             return pd.read_excel(io.BytesIO(file_bytes), engine="openpyxl")
-    except ValueError:
-        raise
-    except Exception as error:
-        raise ValueError("파일을 읽지 못했습니다. 파일이 손상되지 않았는지 확인해 주세요.") from error
 
-    raise ValueError("지원하지 않는 파일 형식입니다. CSV 또는 XLSX 파일을 올려 주세요.")
+        last_error: UnicodeDecodeError | None = None
+        for encoding in ("utf-8-sig", "cp932"):
+            try:
+                return pd.read_csv(io.BytesIO(file_bytes), encoding=encoding)
+            except UnicodeDecodeError as error:
+                last_error = error
+    except Exception as error:
+        raise ValueError(f"{extension.upper()} 파일을 읽지 못했습니다. 파일 형식이나 내용을 확인해 주세요.") from error
+
+    raise ValueError("CSV 인코딩을 읽을 수 없습니다. UTF-8 또는 일본어 CSV로 저장해 주세요.") from last_error
 
 
 def records_from_dataframe(
