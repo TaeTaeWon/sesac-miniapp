@@ -100,6 +100,21 @@ class Qoo10Tests(unittest.TestCase):
             self.assertEqual([call.args[0].split()[0] for call in ui.link_button.call_args_list[:5]],
                              ["1위", "2위", "3위", "4위", "5위"])
 
+    def test_assignment_search_only_shows_links_for_supported_category(self):
+        from qoo10_page import _render_search
+
+        for query, keyword, links in (("스킨 케어", "スキンケア", 6), ("샴푸", "シャンプー", 1)):
+            with self.subTest(query=query), patch("qoo10_page.st") as ui:
+                ui.session_state = {}
+                ui.text_input.return_value = query
+                ui.form_submit_button.return_value = True
+                _render_search("demo-model", Mock(return_value=keyword), assignment_only=True)
+
+                self.assertIn(keyword, ui.text.call_args.args[0])
+                self.assertEqual(ui.link_button.call_count, links)
+                ui.selectbox.assert_not_called()
+                ui.file_uploader.assert_not_called()
+
     def test_ranked_review_file_only_displays_matching_nonblank_reviews_up_to_fifty(self):
         from qoo10_page import _render_ranked_product_reviews
 

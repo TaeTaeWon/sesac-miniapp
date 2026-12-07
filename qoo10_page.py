@@ -154,7 +154,7 @@ def _render_ranked_product_reviews() -> None:
         st.text(f"{index}. {record.original_text}")
 
 
-def _render_search(model, run_feature) -> None:
+def _render_search(model, run_feature, *, assignment_only: bool = False) -> None:
     st.subheader("한국어로 상품 검색")
     with st.form("qoo10_search"):
         query = st.text_input("한국어 상품 검색어", placeholder="예: 스킨케어, 네오젠 레티놀 세럼 30mL", max_chars=100).strip()
@@ -163,7 +163,7 @@ def _render_search(model, run_feature) -> None:
         st.session_state.pop("qoo10_search_result", None)
         if not query:
             st.warning("한국어 상품 검색어를 입력해 주세요.")
-        elif query == "스킨케어":
+        elif "".join(query.split()) == "스킨케어":
             st.session_state["qoo10_search_result"] = (query, "スキンケア")
         else:
             keyword = run_feature(translate_query, query, model=model)
@@ -174,17 +174,22 @@ def _render_search(model, run_feature) -> None:
     if result and result[0] == query:
         _, keyword = result
         st.text(f"일본어 검색어  {keyword}")
-        if query == "스킨케어":
+        if keyword == "スキンケア":
             st.subheader("큐텐재팬 스킨케어 랭킹 1~5위")
             st.caption(f"순위 확인일 {SKINCARE_RANKING_CHECKED_ON} · 데모용으로 기록한 순위입니다.")
             for rank, (name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
                 url = f"https://www.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode={item_id}"
                 st.link_button(f"{rank}위 {name}", url)
             st.link_button("큐텐재팬 공식 랭킹 열기", SKINCARE_RANKING_URL)
-            _render_ranked_product_reviews()
+            if not assignment_only:
+                _render_ranked_product_reviews()
             return
 
         st.link_button("큐텐재팬에서 검색 열기", search_url(keyword))
+        if assignment_only:
+            st.info("과제 화면에서는 스킨케어 카테고리의 랭킹을 제공합니다.")
+            return
+
         st.caption("큐텐재팬 검색 페이지에서 Ctrl+S로 HTML 파일을 저장해 올리면, 저장된 순서대로 상품을 최대 5개 표시합니다.")
         saved_page = st.file_uploader(
             "저장한 큐텐재팬 검색 페이지",
@@ -273,10 +278,13 @@ def _render_topics(title, topics, review_count, sample_mode) -> None:
                 st.link_button("출처 판매글 열기", topic.evidence.source_url)
 
 
-def render_qoo10_page(*, model, run_feature) -> None:
-    st.title("Qoo10 상품 분석")
+def render_qoo10_page(*, model, run_feature, assignment_only: bool = False) -> None:
+    st.title("큐텐재팬 스킨케어 상품 찾기" if assignment_only else "Qoo10 상품 분석")
     _render_product_url()
-    _render_search(model, run_feature)
+    _render_search(model, run_feature, assignment_only=assignment_only)
+    if assignment_only:
+        return
+
     st.divider()
     mode = st.radio("사용할 데이터", ("가상 데모", "내 판매글"), horizontal=True, key="qoo10_mode")
     sample_mode = mode == "가상 데모"

@@ -554,8 +554,28 @@ def _render_placeholder_page(page: str) -> None:
     st.info("이 화면은 데이터 입력 단계 확인 후 다음 개발 단계에서 연결합니다.")
 
 
+def _render_development_pages() -> None:
+    with st.sidebar:
+        st.title("JMIA")
+        st.caption("일본 시장 댓글 분석")
+        selected_page = st.radio("메뉴", MENU, index=1, label_visibility="collapsed")
+        st.divider()
+        st.caption("공식 API · OCR · 직접 입력")
+
+    if selected_page == "댓글 분석":
+        _render_input_page()
+    elif selected_page == "Qoo10 상품 분석":
+        render_qoo10_page(model=MODEL, run_feature=run_feature)
+    elif selected_page == "홈":
+        st.title("Japanese Market Intelligence Agent")
+        st.write("일본 소비자 댓글을 입력하고, 반응을 분석해 마케팅 의사결정에 활용합니다.")
+        st.info("먼저 '댓글 분석'에서 직접 입력·파일 업로드·스크린샷 OCR 입력을 확인해 주세요.")
+    else:
+        _render_placeholder_page(selected_page)
+
+
 # 바꿀 자리: 화면 글(탭 제목, 제목, 설명, 입력 칸 이름, 버튼 글자, 안내 문장)
-st.set_page_config(page_title="Japanese Market Intelligence Agent", page_icon="📊", layout="wide")
+st.set_page_config(page_title="큐텐재팬 스킨케어 상품 찾기", page_icon="📊", layout="wide")
 st.markdown(
     """
     <style>
@@ -573,20 +593,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-with st.sidebar:
-    st.title("JMIA")
-    st.caption("일본 시장 댓글 분석")
-    selected_page = st.radio("메뉴", MENU, index=1, label_visibility="collapsed")
-    st.divider()
-    st.caption("공식 API · OCR · 직접 입력")
-
-if selected_page == "댓글 분석":
-    _render_input_page()
-elif selected_page == "Qoo10 상품 분석":
-    render_qoo10_page(model=MODEL, run_feature=run_feature)
-elif selected_page == "홈":
-    st.title("Japanese Market Intelligence Agent")
-    st.write("일본 소비자 댓글을 입력하고, 반응을 분석해 마케팅 의사결정에 활용합니다.")
-    st.info("먼저 '댓글 분석'에서 직접 입력·파일 업로드·스크린샷 OCR 입력을 확인해 주세요.")
+if st.query_params.get("view") == "development":
+    _render_development_pages()
 else:
-    _render_placeholder_page(selected_page)
+    render_qoo10_page(model=MODEL, run_feature=run_feature, assignment_only=True)
