@@ -6,7 +6,9 @@
 
 ## 공개 URL
 
-공개 배포 주소는 아직 등록되지 않았습니다. 로컬에서는 `uv run streamlit run app.py`로 실행할 수 있습니다.
+[Streamlit Community Cloud에서 앱 열기](https://sesac-qoo10-skincare.streamlit.app/)
+
+공개 주소에서 큐텐재팬 상품 URL 열기와 스킨케어 랭킹 1~5위 검색을 확인했습니다. 로컬에서는 `uv run streamlit run app.py`로 실행할 수 있습니다.
 
 ## 파일 안내
 
@@ -111,3 +113,4 @@ Codex 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더합니다(AGENT
 | 2026-12-07 | 스킨케어 랭킹 상품을 선택해 일본어 리뷰 원문 최대 50건 표시 | `qoo10_page.py`, `tests/test_qoo10.py` | QSM XLSX 또는 사용 권한이 있는 XLSX·CSV의 리뷰를 상품 번호로 걸러 원문, 표시 건수, 상품 상세 링크를 표시 |
 | 2026-12-07 | 과제 핵심 기능을 상품 URL 열기와 스킨케어 랭킹 검색으로 확정 | `requirements.md`, `app.py`, `qoo10_page.py`, `tests/test_qoo10.py` | 핵심 기능 2개와 테스트 입력 4개를 문서화하고 기본 Streamlit 화면에서 검증 |
 | 2026-12-07 | AI 코드 리뷰 3건 반영 및 README 제출 체크리스트 점검 | `app.py`, `intake.py`, `tests/test_intake.py`, `requirements.md`, `README.md` | 가상 댓글 미리보기 분리, 빈 입력 검사, 파일 오류 안내, 화면 테스트 및 리뷰 반영 내역 기록 |
+| 2026-12-07 | Streamlit Community Cloud 배포 및 공개 주소 검증 | `README.md` | 두 핵심 기능을 검증한 공개 배포 주소를 추가 |
