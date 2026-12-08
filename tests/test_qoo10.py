@@ -78,7 +78,7 @@ class Qoo10Tests(unittest.TestCase):
                 ui.link_button.assert_called_once_with("큐텐재팬에서 검색 열기", search_url(keyword))
                 self.assertIn(keyword, ui.text.call_args.args[0])
 
-    def test_skincare_search_shows_dated_official_top_five_without_upload(self):
+    def test_skincare_search_shows_dated_product_and_brand_rankings_without_upload(self):
         from qoo10_page import _render_search
 
         with patch("qoo10_page.st") as ui:
@@ -92,18 +92,25 @@ class Qoo10Tests(unittest.TestCase):
 
             run_feature.assert_not_called()
             ui.file_uploader.assert_not_called()
-            self.assertIn("2026-12-07", ui.caption.call_args.args[0])
-            self.assertEqual(
-                [parse_qs(urlsplit(call.args[1]).query).get("goodscode") for call in ui.link_button.call_args_list],
-                [["1133540026"], ["1204422003"], ["1201666714"], ["1155423201"], ["1184844785"], None],
-            )
-            self.assertEqual([call.args[0].split()[0] for call in ui.link_button.call_args_list[:5]],
-                             ["1위", "2위", "3위", "4위", "5위"])
+            captions = " ".join(call.args[0] for call in ui.caption.call_args_list)
+            self.assertIn("2026-12-08", captions)
+            self.assertIn("판매 수량, 매출액, 서비스 포인트", captions)
+            links = [(call.args[0], urlsplit(call.args[1])) for call in ui.link_button.call_args_list]
+            for parameter, expected in (
+                ("goodscode", ["1106927169", "775669909", "1114201571", "1209956999", "1079609281"]),
+                ("brandno", ["66607", "105367", "55360", "57780", "100626"]),
+            ):
+                ranked = [(label, parse_qs(url.query)[parameter][0]) for label, url in links if parameter in parse_qs(url.query)]
+                self.assertEqual([code for _, code in ranked], expected)
+                self.assertEqual([label.split()[0] for label, _ in ranked], ["1위", "2위", "3위", "4위", "5위"])
+                self.assertTrue(all("대한민국" in label for label, _ in ranked))
+            self.assertTrue(any(parse_qs(url.query).get("category") == ["220000159"] for _, url in links))
+            self.assertTrue(any(url.path.lower().endswith("/brandlist.aspx") for _, url in links))
 
     def test_assignment_search_only_shows_links_for_supported_category(self):
         from qoo10_page import _render_search
 
-        for query, keyword, links in (("스킨 케어", "スキンケア", 6), ("샴푸", "シャンプー", 1)):
+        for query, keyword, links in (("스킨 케어", "スキンケア", 12), ("샴푸", "シャンプー", 1)):
             with self.subTest(query=query), patch("qoo10_page.st") as ui:
                 ui.session_state = {}
                 ui.text_input.return_value = query
@@ -124,8 +131,8 @@ class Qoo10Tests(unittest.TestCase):
                 upload = ui.file_uploader.return_value
                 upload.name = "reviews.csv"
                 upload.file_id = "reviews"
-                rows = ["商品番号,レビュー内容", "1204422003,別の商品のレビュー", "1133540026,"]
-                rows.extend(f'1133540026,"日本語レビュー {index + 1}\n原文の2行目"' for index in range(total))
+                rows = ["商品番号,レビュー内容", "775669909,別の商品のレビュー", "1106927169,"]
+                rows.extend(f'1106927169,"日本語レビュー {index + 1}\n原文の2行目"' for index in range(total))
                 upload.getvalue.return_value = "\n".join(rows).encode("utf-8")
                 _render_ranked_product_reviews()
 
@@ -134,7 +141,7 @@ class Qoo10Tests(unittest.TestCase):
                 self.assertEqual(ui.text.call_count, count)
                 self.assertEqual(ui.text.call_args_list[0].args[0], "1. 日本語レビュー 1\n原文の2行目")
                 self.assertNotIn("別の商品のレビュー", str(ui.text.call_args_list))
-                self.assertIn("goodscode=1133540026", ui.link_button.call_args.args[1])
+                self.assertIn("goodscode=1106927169", ui.link_button.call_args.args[1])
 
     def test_ranked_review_file_without_product_column_needs_confirmation(self):
         from qoo10_page import _render_ranked_product_reviews

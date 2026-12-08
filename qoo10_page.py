@@ -21,15 +21,33 @@ from qoo10 import (
 
 
 REVIEW_SEPARATORS = {"line": "한 줄마다 리뷰 한 건", "auto": "Qoo10 별점·날짜 또는 빈 줄로 구분"}
-SKINCARE_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/Mobile/Bestsellers/Default.aspx?category=120000012&group_code=2"
-SKINCARE_RANKING_CHECKED_ON = "2026-12-07"
+SKINCARE_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/Mobile/Bestsellers/Default.aspx?group_code=2&category=220000159"
+SKINCARE_BRAND_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/mobile/special/brandlist.aspx"
+SKINCARE_RANKING_CHECKED_ON = "2026-12-08"
+QOO10_PRODUCT_DETAIL = "https://m.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode="
+QOO10_BRAND_DETAIL = "https://www.qoo10.jp/gmkt.inc/Mobile/Search/Brand.aspx?brandno="
 SKINCARE_RANKING_PRODUCTS = (
-    ("시크스킨 6IN1 TOX 볼륨 앰플 마스크 5매", "1133540026"),
-    ("아누아 배리어 리부트 크림 100mL", "1204422003"),
-    ("메디큐브 플라센타 콜라겐 크림 50mL", "1201666714"),
-    ("온슬로 레티날 팔자주름 패치 40매 2박스", "1155423201"),
-    ("바이오힐보 NAD 프리즈셀 글로우 부스트 크림 50mL", "1184844785"),
+    ("셀리맥스", "더 비타 레티날샷 타이트닝 부스터 15mL", "1106927169"),
+    ("메디큐브", "제로 모공 패드", "775669909"),
+    ("아누아", "PDRN 히알루론산 캡슐 100 세럼 30mL·50mL", "1114201571"),
+    ("셀리맥스", "더 비타 레티날샷 타이트닝 듀얼 크림 50mL", "1209956999"),
+    ("에스트라", "아토베리어365 크림 80mL 세트", "1079609281"),
 )
+SKINCARE_RANKING_BRANDS = (
+    ("아누아", "66607"),
+    ("에스트라", "105367"),
+    ("코스알엑스", "55360"),
+    ("메디큐브", "57780"),
+    ("토리든", "100626"),
+)
+BRAND_COUNTRIES = {
+    "셀리맥스": "대한민국",
+    "메디큐브": "대한민국",
+    "아누아": "대한민국",
+    "에스트라": "대한민국",
+    "코스알엑스": "대한민국",
+    "토리든": "대한민국",
+}
 SAMPLE_LISTINGS = [
     Listing("데모 상점 가", "데모 뷰티", "수분 세럼", "30mL", 1, "기본", "https://www.qoo10.jp/item/1",
             "乾燥が気になり、保湿力に期待して買いました。\n香りが強いと感じました。\n軽い使い心地を期待して注文しました。"),
@@ -85,19 +103,20 @@ def _render_product_url() -> None:
 
 
 def _render_ranked_product_reviews() -> None:
+    product_labels = [f"{brand} {name}" for brand, name, _ in SKINCARE_RANKING_PRODUCTS]
     selected = st.selectbox(
         "리뷰를 볼 랭킹 상품",
-        range(len(SKINCARE_RANKING_PRODUCTS)),
+        range(len(product_labels)),
         index=None,
-        format_func=lambda index: f"{index + 1}위 {SKINCARE_RANKING_PRODUCTS[index][0]}",
+        format_func=lambda index: f"{index + 1}위 {product_labels[index]}",
         placeholder="상품을 하나 선택해 주세요.",
         key="qoo10_ranked_review_product",
     )
     if selected is None:
         return
 
-    name, item_id = SKINCARE_RANKING_PRODUCTS[selected]
-    url = f"https://www.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode={item_id}"
+    _, _, item_id = SKINCARE_RANKING_PRODUCTS[selected]
+    url = f"{QOO10_PRODUCT_DETAIL}{item_id}"
     st.link_button("선택한 상품 상세 열기", url)
     uploaded = st.file_uploader(
         "일본어 리뷰 파일",
@@ -141,7 +160,7 @@ def _render_ranked_product_reviews() -> None:
         item_numbers = frame[item_column].astype("string").str.strip().str.replace(r"\.0+$", "", regex=True)
         frame = frame.loc[item_numbers.eq(item_id).fillna(False)]
 
-    metadata = CollectionMetadata(source="Qoo10", source_url=url, industry="뷰티", product_name=name)
+    metadata = CollectionMetadata(source="Qoo10", source_url=url, industry="뷰티", product_name=product_labels[selected])
     try:
         records = records_from_dataframe(frame, metadata, text_column=text_column).records[:BATCH_SIZE]
     except ValueError as error:
@@ -152,6 +171,21 @@ def _render_ranked_product_reviews() -> None:
         st.info("선택한 상품과 일치하는 리뷰 원문이 없습니다. 상품 번호와 리뷰 원문 열을 확인해 주세요.")
     for index, record in enumerate(records, start=1):
         st.text(f"{index}. {record.original_text}")
+
+
+def _render_skincare_rankings() -> None:
+    st.caption(f"순위 확인일 {SKINCARE_RANKING_CHECKED_ON} · 확인한 순위를 표시합니다. 최신 순위는 공식 페이지에서 확인할 수 있습니다.")
+    st.subheader("기초화장품 상품 랭킹 1~5위")
+    st.caption("큐텐재팬 상품 랭킹은 판매 수량, 매출액, 서비스 포인트 등을 종합해 정합니다.")
+    for rank, (brand, name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
+        st.link_button(f"{rank}위 {brand} · {name} · {BRAND_COUNTRIES[brand]}", f"{QOO10_PRODUCT_DETAIL}{item_id}")
+    st.link_button("공식 기초화장품 상품 랭킹 열기", SKINCARE_RANKING_URL)
+
+    st.subheader("스킨케어 브랜드 랭킹 1~5위")
+    st.caption("큐텐재팬 공식 브랜드 랭킹의 스킨케어 탭 기준입니다. 국가는 브랜드 기준입니다.")
+    for rank, (brand, brand_id) in enumerate(SKINCARE_RANKING_BRANDS, start=1):
+        st.link_button(f"{rank}위 {brand} · {BRAND_COUNTRIES[brand]}", f"{QOO10_BRAND_DETAIL}{brand_id}")
+    st.link_button("공식 브랜드 랭킹 열기", SKINCARE_BRAND_RANKING_URL)
 
 
 def _render_search(model, run_feature, *, assignment_only: bool = False) -> None:
@@ -175,19 +209,14 @@ def _render_search(model, run_feature, *, assignment_only: bool = False) -> None
         _, keyword = result
         st.text(f"일본어 검색어  {keyword}")
         if keyword == "スキンケア":
-            st.subheader("큐텐재팬 스킨케어 랭킹 1~5위")
-            st.caption(f"순위 확인일 {SKINCARE_RANKING_CHECKED_ON} · 데모용으로 기록한 순위입니다.")
-            for rank, (name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
-                url = f"https://www.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode={item_id}"
-                st.link_button(f"{rank}위 {name}", url)
-            st.link_button("큐텐재팬 공식 랭킹 열기", SKINCARE_RANKING_URL)
+            _render_skincare_rankings()
             if not assignment_only:
                 _render_ranked_product_reviews()
             return
 
         st.link_button("큐텐재팬에서 검색 열기", search_url(keyword))
         if assignment_only:
-            st.info("과제 화면에서는 스킨케어 카테고리의 랭킹을 제공합니다.")
+            st.info("랭킹을 보려면 스킨케어를 검색해 주세요.")
             return
 
         st.caption("큐텐재팬 검색 페이지에서 Ctrl+S로 HTML 파일을 저장해 올리면, 저장된 순서대로 상품을 최대 5개 표시합니다.")
