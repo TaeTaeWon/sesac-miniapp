@@ -29,6 +29,8 @@ REVIEW_SEPARATORS = {"line": "한 줄마다 리뷰 한 건", "auto": "Qoo10 별�
 SKINCARE_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/Mobile/Bestsellers/Default.aspx?group_code=2&category=220000159"
 SKINCARE_BRAND_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/mobile/special/brandlist.aspx"
 SKINCARE_RANKING_CHECKED_ON = "2026-12-08"
+CATALOG_RANKING_CHECKED_AT = "2026-12-08 15:49"
+CATALOG_RANKING_LIMIT = 200
 QOO10_PRODUCT_DETAIL = "https://m.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode="
 QOO10_BRAND_DETAIL = "https://www.qoo10.jp/gmkt.inc/Mobile/Search/Brand.aspx?brandno="
 SKINCARE_RANKING_PRODUCTS = (
@@ -38,6 +40,7 @@ SKINCARE_RANKING_PRODUCTS = (
     ("셀리맥스", "더 비타 레티날샷 타이트닝 듀얼 크림 50mL", "1209956999"),
     ("에스트라", "아토베리어365 크림 80mL 세트", "1079609281"),
 )
+# 큐텐재팬 상품 상세 페이지에서 스킨케어로 분류된 상품만 등록합니다.
 ADDITIONAL_SKINCARE_PRODUCTS = (
     ("네이처리퍼블릭", "비타페어C 세럼 45mL", "1095043950"),
     ("네이처리퍼블릭", "비타페어C 세럼 90mL", "1095044043"),
@@ -45,7 +48,17 @@ ADDITIONAL_SKINCARE_PRODUCTS = (
 )
 SKINCARE_PRODUCTS = SKINCARE_RANKING_PRODUCTS + ADDITIONAL_SKINCARE_PRODUCTS
 SKINCARE_PRODUCTS_BY_ID = {item_id: (brand, name) for brand, name, item_id in SKINCARE_PRODUCTS}
-SKINCARE_RANK_BY_ID = {item_id: rank for rank, (_, _, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1)}
+# 공식 기초화장품 랭킹과 상품 번호를 대조한 결과입니다. None은 공개 200위 안에 없음을 뜻합니다.
+CATALOG_SKINCARE_RANKS = {
+    "1106927169": 4,
+    "775669909": 9,
+    "1114201571": 7,
+    "1209956999": 11,
+    "1079609281": 8,
+    "1095043950": None,
+    "1095044043": None,
+    "1085150351": None,
+}
 JAPANESE_BRAND_NAMES = {
     "셀리맥스": "セリマックス",
     "메디큐브": "メディキューブ",
@@ -125,6 +138,30 @@ PUBLIC_REVIEW_SUMMARIES = {
             ("긍정", 44, "겨울철 건조함이나 당김이 줄고 다음 날까지 촉촉했다는 반응이 많았습니다. 여러 번 재구매했다는 후기도 있었습니다."),
             ("부정", 1, "향이 약품처럼 느껴졌다는 의견이 한 건 있었습니다."),
             ("중립", 5, "본품을 아직 사용하지 않았거나, 예상보다 묵직한 제형 등 특징 위주로 적은 후기가 있었습니다."),
+        ),
+    ),
+    "1095043950": (
+        "2026-12-08",
+        (
+            ("긍정", 41, "가볍게 발리고 끈적임이 적어 아침에도 쓰기 편하다는 반응이 많았습니다. 피부가 촉촉하거나 밝아 보인다고 느낀 후기와 재구매 후기도 반복됐습니다."),
+            ("부정", 1, "향은 좋지만 본인은 효과를 거의 느끼지 못했다는 의견이 한 건 있었습니다."),
+            ("중립", 8, "효과를 더 지켜보겠다는 후기와 사용 시점, 배송, 감사 인사만 적은 후기가 있었습니다."),
+        ),
+    ),
+    "1095044043": (
+        "2026-12-08",
+        (
+            ("긍정", 42, "끈적임이 적고 피부에 잘 펴 발리며 향과 보습감이 좋았다는 의견이 이어졌습니다. 피부가 밝아 보였다는 후기와 90mL를 넉넉하게 쓸 수 있어 재구매했다는 후기도 있었습니다."),
+            ("부정", 2, "큰 병이 화장대에 들어가지 않아 작은 용량을 원한다는 의견과 자극을 느껴 매일 사용하기 어렵다는 의견이 있었습니다."),
+            ("중립", 6, "사용을 막 시작해 변화를 기다리거나, 사용 방법과 사은품 위주로 적은 후기가 있었습니다."),
+        ),
+    ),
+    "1085150351": (
+        "2026-12-08",
+        (
+            ("긍정", 34, "로션과 크림의 촉촉한 사용감, 향, 발림성을 좋게 평가했습니다. 시리즈를 오래 사용했거나 할인 때 재구매했다는 후기도 여럿 있었습니다."),
+            ("부정", 3, "로션을 쓰기 불편하다는 의견이 있었고, 특히 내용물이 용기에서 잘 나오지 않는다는 지적이 반복됐습니다."),
+            ("중립", 13, "처음 구매해 사용이나 효과를 기대하는 내용과 배송·사은품에 대한 언급이 있었습니다."),
         ),
     ),
 }
@@ -395,7 +432,7 @@ def _render_product_row(item_id, label, url, model, run_feature, *, section="qoo
 
 
 def _render_skincare_rankings(model, run_feature) -> None:
-    st.caption(f"순위 확인일 {SKINCARE_RANKING_CHECKED_ON} · 확인한 순위를 표시합니다. 최신 순위는 공식 페이지에서 확인할 수 있습니다.")
+    st.caption(f"순위 확인일 {SKINCARE_RANKING_CHECKED_ON} · 저장된 과제용 순위입니다. 최신 순위는 공식 페이지에서 확인할 수 있습니다.")
     st.subheader("기초화장품 상품 랭킹 1~5위")
     st.caption("큐텐재팬 상품 랭킹은 판매 수량, 매출액, 서비스 포인트 등을 종합해 정합니다.")
     for rank, (brand, name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
@@ -436,15 +473,17 @@ def _matching_skincare_products(query: str) -> list[tuple[str, str, str]]:
 
 def _render_catalog_results(products, model, run_feature) -> None:
     st.subheader("스킨케어 상품 검색 결과")
-    st.caption(f"앱에서 확인한 스킨케어 상품 {len(products)}개 · 큐텐재팬 전체 등록 건수는 공식 사이트에서 확인해 주세요.")
-    if any(item_id in SKINCARE_RANK_BY_ID for _, _, item_id in products):
-        st.caption(f"공식 기초화장품 순위 확인일 {SKINCARE_RANKING_CHECKED_ON}")
+    st.caption(f"앱에서 확인한 스킨케어 상품 {len(products)}개 · 큐텐재팬에서 스킨케어로 분류한 상품만 표시합니다.")
+    if any(item_id in CATALOG_SKINCARE_RANKS for _, _, item_id in products):
+        st.caption(f"공식 기초화장품 1~{CATALOG_RANKING_LIMIT}위 대조 · {CATALOG_RANKING_CHECKED_AT} 일본시간 확인")
     for brand, name, item_id in products:
-        rank = SKINCARE_RANK_BY_ID.get(item_id)
+        rank = CATALOG_SKINCARE_RANKS.get(item_id)
         label = f"{rank}위 · {brand} · {name}" if rank else f"{brand} · {name}"
         _render_product_row(item_id, label, f"{QOO10_PRODUCT_DETAIL}{item_id}", model, run_feature)
-        if rank is None:
+        if item_id not in CATALOG_SKINCARE_RANKS:
             st.caption("공식 순위 확인 자료 없음")
+        elif rank is None:
+            st.caption(f"공식 기초화장품 1~{CATALOG_RANKING_LIMIT}위에 없음")
     st.link_button("최신 공식 기초화장품 순위 열기", SKINCARE_RANKING_URL)
     if any(brand == "네이처리퍼블릭" for brand, _, _ in products):
         st.link_button("네이처리퍼블릭 공식몰에서 더 보기", NATURE_REPUBLIC_STORE_URL)

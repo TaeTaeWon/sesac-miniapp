@@ -45,8 +45,28 @@ class Qoo10Tests(unittest.TestCase):
                 runner.assert_not_called()
                 self.assertEqual(ui.button.call_count, count)
                 self.assertTrue(any(f"확인한 스킨케어 상품 {count}개" in call.args[0] for call in ui.caption.call_args_list))
-                self.assertTrue(any("2위" in call.args[0] for call in ui.link_button.call_args_list) if "메디큐브" in query
-                                else any("공식 순위 확인 자료 없음" in call.args[0] for call in ui.caption.call_args_list))
+                if "메디큐브" in query:
+                    self.assertTrue(any(call.args[0].startswith("9위 ·") for call in ui.link_button.call_args_list))
+                else:
+                    captions = [call.args[0] for call in ui.caption.call_args_list]
+                    self.assertEqual(captions.count("공식 기초화장품 1~200위에 없음"), count)
+
+    def test_nature_republic_search_shows_only_verified_skincare_and_saved_reviews(self):
+        app = AppTest.from_file("../app.py").run()
+        next(field for field in app.text_input if field.label == "한국어 상품 검색어").set_value("네이처리퍼블릭")
+        next(button for button in app.button if button.label == "일본어로 검색").click().run()
+        self.assertEqual(sum(caption.value == "공식 기초화장품 1~200위에 없음" for caption in app.caption), 3)
+        self.assertTrue(any("2026-12-08 15:49" in caption.value for caption in app.caption))
+
+        for item_id, counts in (("1095043950", (41, 1, 8)), ("1095044043", (42, 2, 6)), ("1085150351", (34, 3, 13))):
+            with self.subTest(item_id=item_id):
+                button = app.button(key=f"qoo10_summary_{item_id}_open")
+                button.click().run()
+                self.assertTrue(any("리뷰 확인일 2026-12-08 · 분석 50건" in caption.value for caption in app.caption))
+                for label, count in zip(("긍정", "부정", "중립"), counts):
+                    self.assertTrue(any(entry.value.startswith(f"**{label} {count}건**") for entry in app.markdown))
+                app.button(key=f"qoo10_summary_{item_id}_open").click().run()
+        self.assertFalse(app.exception)
 
     def test_url_opens_own_summary_independently_of_search_and_keeps_detail_link(self):
         app = AppTest.from_file("../app.py").run()
