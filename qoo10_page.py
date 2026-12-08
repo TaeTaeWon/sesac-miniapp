@@ -223,13 +223,7 @@ def _load_ranked_product_reviews(
 
 def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, run_feature) -> None:
     key_prefix = f"qoo10_summary_{item_id}"
-    opened_key = f"{key_prefix}_opened"
     result_key = f"{key_prefix}_result"
-    if st.button("상품·리뷰 요약 보기", key=f"{key_prefix}_open"):
-        st.session_state[opened_key] = True
-    if not st.session_state.get(opened_key):
-        return
-
     source, *features = RANKED_PRODUCT_FEATURES[item_id]
     st.subheader("제품 특징")
     for feature in features:
@@ -290,8 +284,21 @@ def _render_skincare_rankings(model, run_feature) -> None:
     st.subheader("기초화장품 상품 랭킹 1~5위")
     st.caption("큐텐재팬 상품 랭킹은 판매 수량, 매출액, 서비스 포인트 등을 종합해 정합니다.")
     for rank, (brand, name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
-        st.link_button(f"{rank}위 {brand} · {name} · {BRAND_COUNTRIES[brand]}", f"{QOO10_PRODUCT_DETAIL}{item_id}")
-        if item_id in RANKED_PRODUCT_FEATURES:
+        label = f"{rank}위 {brand} · {name} · {BRAND_COUNTRIES[brand]}"
+        url = f"{QOO10_PRODUCT_DETAIL}{item_id}"
+        if item_id not in RANKED_PRODUCT_FEATURES:
+            st.link_button(label, url)
+            continue
+
+        columns = st.columns([2, 1], gap="small", vertical_alignment="center")
+        with columns[0]:
+            st.link_button(label, url)
+        with columns[1]:
+            open_summary = st.button("상품·리뷰 요약 보기", key=f"qoo10_summary_{item_id}_open")
+        opened_key = f"qoo10_summary_{item_id}_opened"
+        if open_summary:
+            st.session_state[opened_key] = True
+        if st.session_state.get(opened_key):
             _render_ranked_product_summary(brand, name, item_id, model, run_feature)
     st.link_button("공식 기초화장품 상품 랭킹 열기", SKINCARE_RANKING_URL)
 
