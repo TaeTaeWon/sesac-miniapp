@@ -52,11 +52,11 @@ class Qoo10Tests(unittest.TestCase):
     def test_ranked_summaries_show_only_the_selected_products_official_features(self):
         from qoo10_page import _render_search
 
-        for item_id, brand, marker in (
-            ("775669909", "메디큐브", "AHA"),
-            ("1114201571", "아누아", "히알루론산"),
-            ("1209956999", "셀리맥스", "듀얼"),
-            ("1079609281", "에스트라", "세라마이드"),
+        for item_id, brand, marker, counts in (
+            ("775669909", "메디큐브", "AHA", (38, 1, 11)),
+            ("1114201571", "아누아", "히알루론산", (38, 0, 12)),
+            ("1209956999", "셀리맥스", "듀얼", (28, 8, 14)),
+            ("1079609281", "에스트라", "세라마이드", (44, 1, 5)),
         ):
             with self.subTest(item_id=item_id), patch("qoo10_page.st") as ui:
                 ui.session_state = {}
@@ -78,8 +78,8 @@ class Qoo10Tests(unittest.TestCase):
                     sum("분석 50건" in call.args[0] for call in ui.caption.call_args_list), 1,
                 )
                 self.assertIn("리뷰 확인일 2026-12-08", str(ui.caption.call_args_list))
-                for sentiment in ("긍정", "부정", "중립"):
-                    self.assertIn(f"**{sentiment}**", str(ui.markdown.call_args_list))
+                for sentiment, count in zip(("긍정", "부정", "중립"), counts, strict=True):
+                    self.assertIn(f"**{sentiment} {count}건**", str(ui.markdown.call_args_list))
                 self.assertIn(f"goodscode={item_id}", str(ui.markdown.call_args_list))
                 runner.assert_not_called()
 
@@ -154,8 +154,8 @@ class Qoo10Tests(unittest.TestCase):
             ui.subheader.assert_any_call("구매자 반응 요약")
             self.assertIn("2026-12-08", str(ui.caption.call_args_list))
             self.assertIn("분석 50건", str(ui.caption.call_args_list))
-            for sentiment in ("긍정", "부정", "중립"):
-                self.assertIn(f"**{sentiment}**", str(ui.markdown.call_args_list))
+            for label in ("긍정 26건", "부정 1건", "중립 23건"):
+                self.assertIn(f"**{label}**", str(ui.markdown.call_args_list))
             runner.assert_not_called()
 
     def test_first_place_summary_requires_permission_and_counts_only_matching_reviews(self):
