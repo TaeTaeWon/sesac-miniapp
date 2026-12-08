@@ -309,6 +309,8 @@ def _render_topics(title, topics, review_count, sample_mode) -> None:
 
 def render_qoo10_page(*, model, run_feature, assignment_only: bool = False) -> None:
     st.title("큐텐재팬 스킨케어 상품 찾기" if assignment_only else "Qoo10 상품 분석")
+    if assignment_only:
+        st.caption("비공식 과제 데모")
     _render_product_url()
     _render_search(model, run_feature, assignment_only=assignment_only)
     if assignment_only:
