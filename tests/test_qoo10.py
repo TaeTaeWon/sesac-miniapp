@@ -242,6 +242,8 @@ class Qoo10Tests(unittest.TestCase):
 
             run_feature.assert_not_called()
             ui.file_uploader.assert_not_called()
+            self.assertEqual(ui.container.call_count, 5)
+            ui.container.assert_called_with(horizontal=True, gap="small", vertical_alignment="center")
             captions = " ".join(call.args[0] for call in ui.caption.call_args_list)
             self.assertIn("2026-12-08", captions)
             self.assertIn("판매 수량, 매출액, 서비스 포인트", captions)

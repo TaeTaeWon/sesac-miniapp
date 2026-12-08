@@ -290,10 +290,8 @@ def _render_skincare_rankings(model, run_feature) -> None:
             st.link_button(label, url)
             continue
 
-        columns = st.columns([2, 1], gap="small", vertical_alignment="center")
-        with columns[0]:
+        with st.container(horizontal=True, gap="small", vertical_alignment="center"):
             st.link_button(label, url)
-        with columns[1]:
             open_summary = st.button("상품·리뷰 요약 보기", key=f"qoo10_summary_{item_id}_open")
         opened_key = f"qoo10_summary_{item_id}_opened"
         if open_summary:
