@@ -3,6 +3,8 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
+from streamlit.testing.v1 import AppTest
+
 from qoo10 import (
     Listing,
     analyze_reviews,
@@ -14,7 +16,39 @@ from qoo10 import (
 )
 
 
+def _click_summary_buttons(ui, *keys):
+    pending = set(keys)
+
+    def click(_label, *, key, on_click=None, args=()):
+        if key not in pending:
+            return False
+        pending.remove(key)
+        if on_click is not None:
+            on_click(*args)
+        return True
+
+    ui.button.side_effect = click
+
+
 class Qoo10Tests(unittest.TestCase):
+    def test_summary_closes_on_second_click_and_stays_closed_on_repeat_search(self):
+        app = AppTest.from_file("../app.py").run()
+        next(field for field in app.text_input if field.label == "한국어 상품 검색어").set_value("스킨케어")
+        next(button for button in app.button if button.label == "일본어로 검색").click().run()
+        self.assertEqual(len(app.get("file_uploader")), 0)
+        key = "qoo10_summary_1106927169_open"
+        app.button(key=key).click().run()
+        self.assertEqual(app.button(key=key).label, "상품·리뷰 요약 닫기")
+        self.assertEqual(len(app.get("file_uploader")), 1)
+        app.button(key=key).click().run()
+        self.assertEqual(app.button(key=key).label, "상품·리뷰 요약 보기")
+        self.assertEqual(len(app.get("file_uploader")), 0)
+        app.button(key=key).click().run()
+        next(button for button in app.button if button.label == "일본어로 검색").click().run()
+        self.assertEqual(app.button(key=key).label, "상품·리뷰 요약 보기")
+        self.assertEqual(len(app.get("file_uploader")), 0)
+        self.assertFalse(app.exception)
+
     def test_ranked_summaries_show_only_the_selected_products_official_features(self):
         from qoo10_page import _render_search
 
@@ -28,7 +62,7 @@ class Qoo10Tests(unittest.TestCase):
                 ui.session_state = {}
                 ui.text_input.return_value = "스킨케어"
                 ui.form_submit_button.return_value = True
-                ui.button.side_effect = lambda label, *, key: key == f"qoo10_summary_{item_id}_open"
+                _click_summary_buttons(ui, f"qoo10_summary_{item_id}_open")
                 ui.file_uploader.return_value = None
                 runner = Mock()
 
@@ -48,9 +82,10 @@ class Qoo10Tests(unittest.TestCase):
             ui.session_state = {}
             ui.text_input.return_value = "스킨케어"
             ui.form_submit_button.return_value = True
-            ui.button.side_effect = lambda label, *, key: key in {
+            _click_summary_buttons(
+                ui,
                 "qoo10_summary_775669909_open", "qoo10_summary_1114201571_open", "qoo10_summary_775669909_analyze",
-            }
+            )
             uploaded = ui.file_uploader.return_value
             uploaded.name = "mixed.csv"
             uploaded.file_id = "same-file"
@@ -98,7 +133,7 @@ class Qoo10Tests(unittest.TestCase):
             ui.session_state = {}
             ui.text_input.return_value = "스킨케어"
             ui.form_submit_button.return_value = True
-            ui.button.side_effect = lambda label, *, key: key == "qoo10_summary_1106927169_open"
+            _click_summary_buttons(ui, "qoo10_summary_1106927169_open")
             ui.file_uploader.return_value = None
             runner = Mock()
             _render_search("demo-model", runner, assignment_only=True)
@@ -117,9 +152,10 @@ class Qoo10Tests(unittest.TestCase):
             ui.session_state = {}
             ui.text_input.return_value = "스킨케어"
             ui.form_submit_button.return_value = True
-            ui.button.side_effect = lambda label, *, key: key in {
+            _click_summary_buttons(
+                ui,
                 "qoo10_summary_1106927169_open", "qoo10_summary_1106927169_analyze",
-            }
+            )
             uploaded = ui.file_uploader.return_value
             uploaded.name = "reviews.csv"
             uploaded.file_id = "reviews"

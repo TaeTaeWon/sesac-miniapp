@@ -279,6 +279,15 @@ def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, r
     st.caption("인기 요인은 업로드한 리뷰에서 추정한 내용입니다. 큐텐재팬의 순위 산정 근거와는 별개입니다.")
 
 
+def _toggle_ranked_summary(item_id: str) -> None:
+    key = f"qoo10_summary_{item_id}_opened"
+    if st.session_state.get(key):
+        st.session_state.pop(key, None)
+        st.session_state.pop(f"qoo10_summary_{item_id}_result", None)
+    else:
+        st.session_state[key] = True
+
+
 def _render_skincare_rankings(model, run_feature) -> None:
     st.caption(f"순위 확인일 {SKINCARE_RANKING_CHECKED_ON} · 확인한 순위를 표시합니다. 최신 순위는 공식 페이지에서 확인할 수 있습니다.")
     st.subheader("기초화장품 상품 랭킹 1~5위")
@@ -290,12 +299,13 @@ def _render_skincare_rankings(model, run_feature) -> None:
             st.link_button(label, url)
             continue
 
+        opened_key = f"qoo10_summary_{item_id}_opened"
         with st.container(horizontal=True, gap="small", vertical_alignment="center"):
             st.link_button(label, url)
-            open_summary = st.button("상품·리뷰 요약 보기", key=f"qoo10_summary_{item_id}_open")
-        opened_key = f"qoo10_summary_{item_id}_opened"
-        if open_summary:
-            st.session_state[opened_key] = True
+            st.button(
+                "상품·리뷰 요약 닫기" if st.session_state.get(opened_key) else "상품·리뷰 요약 보기",
+                key=f"qoo10_summary_{item_id}_open", on_click=_toggle_ranked_summary, args=(item_id,),
+            )
         if st.session_state.get(opened_key):
             _render_ranked_product_summary(brand, name, item_id, model, run_feature)
     st.link_button("공식 기초화장품 상품 랭킹 열기", SKINCARE_RANKING_URL)
@@ -314,6 +324,9 @@ def _render_search(model, run_feature, *, assignment_only: bool = False) -> None
         submitted = st.form_submit_button("일본어로 검색")
     if submitted:
         st.session_state.pop("qoo10_search_result", None)
+        for _, _, item_id in SKINCARE_RANKING_PRODUCTS:
+            st.session_state.pop(f"qoo10_summary_{item_id}_opened", None)
+            st.session_state.pop(f"qoo10_summary_{item_id}_result", None)
         if not query:
             st.warning("한국어 상품 검색어를 입력해 주세요.")
         elif "".join(query.split()) == "스킨케어":
