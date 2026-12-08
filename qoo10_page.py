@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from hashlib import sha256
+from unicodedata import normalize
 
 import streamlit as st
 
@@ -37,6 +38,22 @@ SKINCARE_RANKING_PRODUCTS = (
     ("셀리맥스", "더 비타 레티날샷 타이트닝 듀얼 크림 50mL", "1209956999"),
     ("에스트라", "아토베리어365 크림 80mL 세트", "1079609281"),
 )
+ADDITIONAL_SKINCARE_PRODUCTS = (
+    ("네이처리퍼블릭", "비타페어C 세럼 45mL", "1095043950"),
+    ("네이처리퍼블릭", "비타페어C 세럼 90mL", "1095044043"),
+    ("네이처리퍼블릭", "콜라겐 드림 시리즈", "1085150351"),
+)
+SKINCARE_PRODUCTS = SKINCARE_RANKING_PRODUCTS + ADDITIONAL_SKINCARE_PRODUCTS
+SKINCARE_PRODUCTS_BY_ID = {item_id: (brand, name) for brand, name, item_id in SKINCARE_PRODUCTS}
+SKINCARE_RANK_BY_ID = {item_id: rank for rank, (_, _, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1)}
+JAPANESE_BRAND_NAMES = {
+    "셀리맥스": "セリマックス",
+    "메디큐브": "メディキューブ",
+    "아누아": "アヌア",
+    "에스트라": "エストラ",
+    "네이처리퍼블릭": "ネイチャーリパブリック",
+}
+NATURE_REPUBLIC_STORE_URL = "https://www.qoo10.jp/shop/nature_republic"
 RANKED_PRODUCT_FEATURES = {
     "1106927169": (
         "https://celimax.com/products/celimax-the-vita-a-retinal-shot-tightening-booster-15ml",
@@ -63,6 +80,11 @@ RANKED_PRODUCT_FEATURES = {
         "에스트라 공식 설명에 따르면 아토베리어365 크림 80mL에는 세라마이드가 포함된 보습 캡슐이 들어 있습니다.",
         "브랜드는 건조하고 민감한 피부의 보습과 피부 장벽 관리를 위한 크림으로 소개합니다. 세트 구성은 상세 링크에서 확인할 수 있습니다.",
     ),
+}
+ADDITIONAL_PRODUCT_FEATURES = {
+    "1095043950": ("브랜드 공식몰은 45mL 세럼을 피부결 관리용 제품으로 소개합니다.",),
+    "1095044043": ("브랜드 공식몰은 90mL 세럼을 피부 톤 관리를 위한 제품으로 소개합니다.",),
+    "1085150351": ("브랜드 공식몰은 수용성 콜라겐을 담은 시리즈로 소개합니다. 스킨 부스터, 에멀전, 에센스, 크림 등은 상세 페이지에서 선택할 수 있습니다.",),
 }
 PUBLIC_REVIEW_SUMMARIES = {
     "1106927169": (
@@ -158,21 +180,26 @@ SAMPLE_REPORTS = {
 }
 
 
-def _render_product_url() -> None:
+def _render_product_url(model, run_feature) -> None:
     st.subheader("상품 URL로 열기")
     with st.form("qoo10_open_product"):
         url = st.text_input("큐텐재팬 상품 상세 URL", max_chars=2000).strip()
         submitted = st.form_submit_button("상품 주소 확인")
     if submitted:
-        st.session_state.pop("qoo10_open_url", None)
+        previous = st.session_state.pop("qoo10_open_url", None)
+        if isinstance(previous, tuple):
+            _, previous_id = previous
+            _close_summary(f"qoo10_url_summary_{previous_id}")
         try:
-            product_id(url)
+            item_id = product_id(url)
         except ValueError as error:
             st.warning(str(error))
         else:
-            st.session_state["qoo10_open_url"] = url
-    if url and st.session_state.get("qoo10_open_url") == url:
-        st.link_button("상품 상세 열기", url)
+            st.session_state["qoo10_open_url"] = (url, item_id)
+    result = st.session_state.get("qoo10_open_url")
+    if isinstance(result, tuple) and result[0] == url:
+        _, item_id = result
+        _render_product_row(item_id, "상품 상세 열기", url, model, run_feature, section="qoo10_url_summary")
 
 
 def _render_ranked_product_reviews() -> None:
@@ -263,14 +290,22 @@ def _load_ranked_product_reviews(
         return None
 
 
-def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, run_feature) -> None:
-    key_prefix = f"qoo10_summary_{item_id}"
+def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, run_feature, *, section="qoo10_summary") -> None:
+    key_prefix = f"{section}_{item_id}"
     result_key = f"{key_prefix}_result"
-    source, *features = RANKED_PRODUCT_FEATURES[item_id]
-    st.subheader("제품 특징")
-    for feature in features:
-        st.write(feature)
-    st.markdown(f"[{brand} 공식 상품 설명]({source})")
+    description = RANKED_PRODUCT_FEATURES.get(item_id)
+    if description:
+        source, *features = description
+    else:
+        source = f"{QOO10_PRODUCT_DETAIL}{item_id}"
+        features = ADDITIONAL_PRODUCT_FEATURES.get(item_id, ())
+    if features:
+        st.subheader("제품 특징")
+        for feature in features:
+            st.write(feature)
+        st.markdown(f"[{brand} 공식 상품 설명]({source})")
+    else:
+        st.caption(f"상품 번호 {item_id}의 제품 설명은 상세 페이지에서 확인할 수 있습니다.")
     if item_id in PUBLIC_REVIEW_SUMMARIES:
         checked_on, findings = PUBLIC_REVIEW_SUMMARIES[item_id]
         count = sum(sentiment_count for _, sentiment_count, _ in findings)
@@ -280,9 +315,11 @@ def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, r
         for sentiment, sentiment_count, finding in findings:
             st.markdown(f"**{sentiment} {sentiment_count}건** · {finding}")
         st.markdown(f"[큐텐재팬 상품 페이지에서 리뷰 확인]({QOO10_PRODUCT_DETAIL}{item_id})")
+    else:
+        st.info("이 상품에 대해 미리 확인한 리뷰 요약이 없습니다.")
     st.caption("사용 권한이 있는 일본어 리뷰 파일을 올리면 최대 50건을 분석할 수 있습니다.")
     records = _load_ranked_product_reviews(
-        item_id, f"{brand} {name}", key_prefix="qoo10_summary", for_summary=True,
+        item_id, f"{brand} {name}".strip(), key_prefix=section, for_summary=True,
     )
     if records is None:
         st.session_state.pop(result_key, None)
@@ -330,13 +367,31 @@ def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, r
     st.caption("인기 요인은 업로드한 리뷰에서 추정한 내용입니다. 큐텐재팬의 순위 산정 근거와는 별개입니다.")
 
 
-def _toggle_ranked_summary(item_id: str) -> None:
-    key = f"qoo10_summary_{item_id}_opened"
-    if st.session_state.get(key):
-        st.session_state.pop(key, None)
-        st.session_state.pop(f"qoo10_summary_{item_id}_result", None)
+def _close_summary(key_prefix: str) -> None:
+    st.session_state.pop(f"{key_prefix}_opened", None)
+    st.session_state.pop(f"{key_prefix}_result", None)
+
+
+def _toggle_ranked_summary(key_prefix: str) -> None:
+    opened_key = f"{key_prefix}_opened"
+    if st.session_state.get(opened_key):
+        _close_summary(key_prefix)
     else:
-        st.session_state[key] = True
+        st.session_state[opened_key] = True
+
+
+def _render_product_row(item_id, label, url, model, run_feature, *, section="qoo10_summary") -> None:
+    key_prefix = f"{section}_{item_id}"
+    opened_key = f"{key_prefix}_opened"
+    with st.container(horizontal=True, gap="small", vertical_alignment="center"):
+        st.link_button(label, url)
+        st.button(
+            "상품·리뷰 요약 닫기" if st.session_state.get(opened_key) else "상품·리뷰 요약 보기",
+            key=f"{key_prefix}_open", on_click=_toggle_ranked_summary, args=(key_prefix,),
+        )
+    if st.session_state.get(opened_key):
+        brand, name = SKINCARE_PRODUCTS_BY_ID.get(item_id, ("", f"큐텐재팬 상품 {item_id}"))
+        _render_ranked_product_summary(brand, name, item_id, model, run_feature, section=section)
 
 
 def _render_skincare_rankings(model, run_feature) -> None:
@@ -346,19 +401,7 @@ def _render_skincare_rankings(model, run_feature) -> None:
     for rank, (brand, name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
         label = f"{rank}위 {brand} · {name} · {BRAND_COUNTRIES[brand]}"
         url = f"{QOO10_PRODUCT_DETAIL}{item_id}"
-        if item_id not in RANKED_PRODUCT_FEATURES:
-            st.link_button(label, url)
-            continue
-
-        opened_key = f"qoo10_summary_{item_id}_opened"
-        with st.container(horizontal=True, gap="small", vertical_alignment="center"):
-            st.link_button(label, url)
-            st.button(
-                "상품·리뷰 요약 닫기" if st.session_state.get(opened_key) else "상품·리뷰 요약 보기",
-                key=f"qoo10_summary_{item_id}_open", on_click=_toggle_ranked_summary, args=(item_id,),
-            )
-        if st.session_state.get(opened_key):
-            _render_ranked_product_summary(brand, name, item_id, model, run_feature)
+        _render_product_row(item_id, label, url, model, run_feature)
     st.link_button("공식 기초화장품 상품 랭킹 열기", SKINCARE_RANKING_URL)
 
     st.subheader("스킨케어 브랜드 랭킹 1~5위")
@@ -368,28 +411,73 @@ def _render_skincare_rankings(model, run_feature) -> None:
     st.link_button("공식 브랜드 랭킹 열기", SKINCARE_BRAND_RANKING_URL)
 
 
+def _search_token(value: str) -> str:
+    return "".join(char for char in normalize("NFKC", value).casefold() if char.isalnum())
+
+
+def _matching_skincare_products(query: str) -> list[tuple[str, str, str]]:
+    term = _search_token(query)
+    if not term:
+        return []
+    matches = []
+    for brand, name, item_id in SKINCARE_PRODUCTS:
+        names = [brand, JAPANESE_BRAND_NAMES[brand]]
+        if brand == "네이처리퍼블릭":
+            names.append("Nature Republic")
+        brand_tokens = [_search_token(brand_name) for brand_name in names]
+        product_token = _search_token(name)
+        if term in product_token or any(
+            term == brand_token or (term.startswith(brand_token) and term[len(brand_token):] in product_token)
+            for brand_token in brand_tokens
+        ):
+            matches.append((brand, name, item_id))
+    return matches
+
+
+def _render_catalog_results(products, model, run_feature) -> None:
+    st.subheader("스킨케어 상품 검색 결과")
+    st.caption(f"앱에서 확인한 스킨케어 상품 {len(products)}개 · 큐텐재팬 전체 등록 건수는 공식 사이트에서 확인해 주세요.")
+    if any(item_id in SKINCARE_RANK_BY_ID for _, _, item_id in products):
+        st.caption(f"공식 기초화장품 순위 확인일 {SKINCARE_RANKING_CHECKED_ON}")
+    for brand, name, item_id in products:
+        rank = SKINCARE_RANK_BY_ID.get(item_id)
+        label = f"{rank}위 · {brand} · {name}" if rank else f"{brand} · {name}"
+        _render_product_row(item_id, label, f"{QOO10_PRODUCT_DETAIL}{item_id}", model, run_feature)
+        if rank is None:
+            st.caption("공식 순위 확인 자료 없음")
+    st.link_button("최신 공식 기초화장품 순위 열기", SKINCARE_RANKING_URL)
+    if any(brand == "네이처리퍼블릭" for brand, _, _ in products):
+        st.link_button("네이처리퍼블릭 공식몰에서 더 보기", NATURE_REPUBLIC_STORE_URL)
+
+
 def _render_search(model, run_feature, *, assignment_only: bool = False) -> None:
-    st.subheader("한국어로 상품 검색")
+    st.subheader("한국어로 브랜드·상품 검색")
     with st.form("qoo10_search"):
-        query = st.text_input("한국어 상품 검색어", placeholder="예: 스킨케어, 네오젠 레티놀 세럼 30mL", max_chars=100).strip()
+        query = st.text_input("한국어 상품 검색어", placeholder="예: 스킨케어, 네이처리퍼블릭, 비타페어C 세럼 45mL", max_chars=100).strip()
         submitted = st.form_submit_button("일본어로 검색")
     if submitted:
         st.session_state.pop("qoo10_search_result", None)
-        for _, _, item_id in SKINCARE_RANKING_PRODUCTS:
-            st.session_state.pop(f"qoo10_summary_{item_id}_opened", None)
-            st.session_state.pop(f"qoo10_summary_{item_id}_result", None)
+        for _, _, item_id in SKINCARE_PRODUCTS:
+            _close_summary(f"qoo10_summary_{item_id}")
         if not query:
             st.warning("한국어 상품 검색어를 입력해 주세요.")
         elif "".join(query.split()) == "스킨케어":
             st.session_state["qoo10_search_result"] = (query, "スキンケア")
         else:
-            keyword = run_feature(translate_query, query, model=model)
-            if keyword:
-                st.session_state["qoo10_search_result"] = (query, keyword)
+            products = _matching_skincare_products(query)
+            keyword = None if products else run_feature(translate_query, query, model=model)
+            st.session_state["qoo10_search_result"] = (query, keyword)
 
     result = st.session_state.get("qoo10_search_result")
     if result and result[0] == query:
         _, keyword = result
+        products = _matching_skincare_products(query)
+        if products:
+            _render_catalog_results(products, model, run_feature)
+            return
+        if not keyword:
+            st.info("앱에서 확인한 스킨케어 상품 중 검색어와 일치하는 상품이 없습니다.")
+            return
         st.text(f"일본어 검색어  {keyword}")
         if keyword == "スキンケア":
             _render_skincare_rankings(model, run_feature)
@@ -399,7 +487,7 @@ def _render_search(model, run_feature, *, assignment_only: bool = False) -> None
 
         st.link_button("큐텐재팬에서 검색 열기", search_url(keyword))
         if assignment_only:
-            st.info("랭킹을 보려면 스킨케어를 검색해 주세요.")
+            st.info("앱에서 확인한 상품 목록에 없습니다. 큐텐재팬 검색 결과에서 상품을 열고 상세 URL을 앱에 입력할 수 있습니다.")
             return
 
         st.caption("큐텐재팬 검색 페이지에서 Ctrl+S로 HTML 파일을 저장해 올리면, 저장된 순서대로 상품을 최대 5개 표시합니다.")
@@ -494,7 +582,7 @@ def render_qoo10_page(*, model, run_feature, assignment_only: bool = False) -> N
     st.title("큐텐재팬 스킨케어 상품 찾기" if assignment_only else "Qoo10 상품 분석")
     if assignment_only:
         st.caption("비공식 과제 데모")
-    _render_product_url()
+    _render_product_url(model, run_feature)
     _render_search(model, run_feature, assignment_only=assignment_only)
     if assignment_only:
         return

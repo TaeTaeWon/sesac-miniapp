@@ -31,6 +31,47 @@ def _click_summary_buttons(ui, *keys):
 
 
 class Qoo10Tests(unittest.TestCase):
+    def test_brand_and_product_search_show_catalog_matches_without_solar(self):
+        from qoo10_page import _render_search
+
+        for query, count in (("네이처 리퍼블릭", 3), ("비타페어C 세럼 45ml", 1), ("메디큐브 제로 모공 패드", 1)):
+            with self.subTest(query=query), patch("qoo10_page.st") as ui:
+                ui.session_state = {}
+                ui.text_input.return_value = query
+                ui.form_submit_button.return_value = True
+                ui.button.return_value = False
+                runner = Mock()
+                _render_search("demo-model", runner, assignment_only=True)
+                runner.assert_not_called()
+                self.assertEqual(ui.button.call_count, count)
+                self.assertTrue(any(f"확인한 스킨케어 상품 {count}개" in call.args[0] for call in ui.caption.call_args_list))
+                self.assertTrue(any("2위" in call.args[0] for call in ui.link_button.call_args_list) if "메디큐브" in query
+                                else any("공식 순위 확인 자료 없음" in call.args[0] for call in ui.caption.call_args_list))
+
+    def test_url_opens_own_summary_independently_of_search_and_keeps_detail_link(self):
+        app = AppTest.from_file("../app.py").run()
+        url = "https://www.qoo10.jp/g/1106927169"
+        next(field for field in app.text_input if field.label == "큐텐재팬 상품 상세 URL").set_value(url)
+        next(button for button in app.button if button.label == "상품 주소 확인").click().run()
+        self.assertFalse(app.get("file_uploader"))
+        next(field for field in app.text_input if field.label == "한국어 상품 검색어").set_value("셀리맥스")
+        next(button for button in app.button if button.label == "일본어로 검색").click().run()
+        app.button(key="qoo10_url_summary_1106927169_open").click().run()
+        self.assertTrue(any("분석 50건" in caption.value for caption in app.caption))
+        self.assertTrue(any(link.proto.url == url for link in app.get("link_button")))
+        app.button(key="qoo10_summary_1106927169_open").click().run()
+        self.assertEqual(len(app.get("file_uploader")), 2)
+        self.assertFalse(app.exception)
+
+    def test_url_without_saved_summary_offers_authorized_review_file(self):
+        app = AppTest.from_file("../app.py").run()
+        next(field for field in app.text_input if field.label == "큐텐재팬 상품 상세 URL").set_value("https://www.qoo10.jp/g/1030985255")
+        next(button for button in app.button if button.label == "상품 주소 확인").click().run()
+        app.button(key="qoo10_url_summary_1030985255_open").click().run()
+        self.assertTrue(any("확인한 리뷰 요약이 없습니다" in message.value for message in app.info))
+        self.assertEqual(len(app.get("file_uploader")), 1)
+        self.assertFalse(app.exception)
+
     def test_summary_closes_on_second_click_and_stays_closed_on_repeat_search(self):
         app = AppTest.from_file("../app.py").run()
         next(field for field in app.text_input if field.label == "한국어 상품 검색어").set_value("스킨케어")
@@ -222,16 +263,16 @@ class Qoo10Tests(unittest.TestCase):
             with self.subTest(url=url), patch("qoo10_page.st") as ui:
                 ui.session_state = {}
                 ui.text_input.return_value = url
-                _render_product_url()
+                _render_product_url("demo-model", Mock())
                 ui.form_submit_button.return_value = False
-                _render_product_url()
+                _render_product_url("demo-model", Mock())
                 self.assertEqual(ui.link_button.call_count, 2)
                 ui.link_button.assert_called_with("상품 상세 열기", url)
         for invalid_url in ("", "https://www.qoo10.jp.example.com/item/1001", search_url("スキンケア")):
             with self.subTest(url=invalid_url), patch("qoo10_page.st") as ui:
                 ui.session_state = {"qoo10_open_url": url}
                 ui.text_input.return_value = invalid_url
-                _render_product_url()
+                _render_product_url("demo-model", Mock())
                 ui.link_button.assert_not_called()
                 self.assertIn("상품 상세 URL", ui.warning.call_args.args[0])
 
