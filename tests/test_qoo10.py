@@ -73,7 +73,14 @@ class Qoo10Tests(unittest.TestCase):
                 self.assertIn(marker, str(ui.write.call_args_list))
                 self.assertIn(f"{brand} 공식 상품 설명", str(ui.markdown.call_args_list))
                 self.assertTrue(ui.file_uploader.call_args.kwargs["key"].endswith(item_id))
-                self.assertNotIn("구매자 반응 요약", str(ui.subheader.call_args_list))
+                ui.subheader.assert_any_call("구매자 반응 요약")
+                self.assertEqual(
+                    sum("분석 50건" in call.args[0] for call in ui.caption.call_args_list), 1,
+                )
+                self.assertIn("리뷰 확인일 2026-12-08", str(ui.caption.call_args_list))
+                for sentiment in ("긍정", "부정", "중립"):
+                    self.assertIn(f"**{sentiment}**", str(ui.markdown.call_args_list))
+                self.assertIn(f"goodscode={item_id}", str(ui.markdown.call_args_list))
                 runner.assert_not_called()
 
     def test_same_review_text_and_file_id_do_not_share_permission_or_results_between_products(self):
