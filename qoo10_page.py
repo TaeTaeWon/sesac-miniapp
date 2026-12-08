@@ -30,8 +30,6 @@ SKINCARE_BRAND_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/mobile/special/brand
 SKINCARE_RANKING_CHECKED_ON = "2026-12-08"
 QOO10_PRODUCT_DETAIL = "https://m.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode="
 QOO10_BRAND_DETAIL = "https://www.qoo10.jp/gmkt.inc/Mobile/Search/Brand.aspx?brandno="
-SUMMARY_PRODUCT_ID = "1106927169"
-SUMMARY_PRODUCT_SOURCE = "https://celimax.com/products/celimax-the-vita-a-retinal-shot-tightening-booster-15ml"
 SKINCARE_RANKING_PRODUCTS = (
     ("셀리맥스", "더 비타 레티날샷 타이트닝 부스터 15mL", "1106927169"),
     ("메디큐브", "제로 모공 패드", "775669909"),
@@ -39,6 +37,33 @@ SKINCARE_RANKING_PRODUCTS = (
     ("셀리맥스", "더 비타 레티날샷 타이트닝 듀얼 크림 50mL", "1209956999"),
     ("에스트라", "아토베리어365 크림 80mL 세트", "1079609281"),
 )
+RANKED_PRODUCT_FEATURES = {
+    "1106927169": (
+        "https://celimax.com/products/celimax-the-vita-a-retinal-shot-tightening-booster-15ml",
+        "셀리맥스 공식 설명에 따르면 15mL 부스터에 레티날 0.1%, 매트릭실 3%, 판테놀 1%가 들어 있습니다.",
+        "브랜드는 잔주름, 모공이 도드라져 보이는 피부, 고르지 않은 피부결과 탄력 관리를 위한 제품으로 소개합니다.",
+    ),
+    "775669909": (
+        "https://www.themedicube.co.kr/product/detail.html?cate_no=457&display_group=1&product_no=102",
+        "메디큐브 공식 설명에 따르면 AHA와 BHA 성분을 담은 토너 패드입니다.",
+        "브랜드는 각질과 피지 관리에 사용해 피부결을 정돈하는 제품으로 소개합니다.",
+    ),
+    "1114201571": (
+        "https://anua.com/products/pdrn-hyaluronic-acid-capsule-100-serum",
+        "아누아 공식 설명에 따르면 연어 유래 PDRN, 히알루론산, 콜라겐을 담은 캡슐 세럼입니다.",
+        "브랜드는 가볍게 흡수되는 제형으로 수분과 윤기 관리를 돕는 제품으로 소개합니다.",
+    ),
+    "1209956999": (
+        "https://celimax.com/products/celimax-the-vita-a-retinal-shot-tightening-dual-cream-50ml",
+        "셀리맥스 공식 설명에 따르면 50mL 듀얼 크림에 레티날 0.1%와 구아이아줄렌 0.1%가 들어 있습니다.",
+        "브랜드는 두 제형을 한 용기에 담아 잔주름·탄력 관리와 보습을 함께 돕는 제품으로 소개합니다.",
+    ),
+    "1079609281": (
+        "https://jp.aestura.com/products/atobarrier365-cream",
+        "에스트라 공식 설명에 따르면 아토베리어365 크림 80mL에는 세라마이드가 포함된 보습 캡슐이 들어 있습니다.",
+        "브랜드는 건조하고 민감한 피부의 보습과 피부 장벽 관리를 위한 크림으로 소개합니다. 세트 구성은 상세 링크에서 확인할 수 있습니다.",
+    ),
+}
 SKINCARE_RANKING_BRANDS = (
     ("아누아", "66607"),
     ("에스트라", "105367"),
@@ -177,6 +202,9 @@ def _load_ranked_product_reviews(
     if text_column is None:
         return None
     if item_column is None:
+        if for_summary and item_default is not None:
+            st.info("파일에 상품 번호 열이 있습니다. 해당 열을 선택해 이 상품의 리뷰만 분석해 주세요.")
+            return None
         if not st.checkbox("파일의 리뷰가 모두 선택한 상품에 해당합니다.", key=f"{key_prefix}_scope_{widget_key}"):
             return None
     else:
@@ -193,47 +221,51 @@ def _load_ranked_product_reviews(
         return None
 
 
-def _render_first_place_summary(product_name: str, model, run_feature) -> None:
-    if st.button("상품·리뷰 요약 보기", key="qoo10_first_summary_open"):
-        st.session_state["qoo10_first_summary_opened"] = True
-    if not st.session_state.get("qoo10_first_summary_opened"):
+def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, run_feature) -> None:
+    key_prefix = f"qoo10_summary_{item_id}"
+    opened_key = f"{key_prefix}_opened"
+    result_key = f"{key_prefix}_result"
+    if st.button("상품·리뷰 요약 보기", key=f"{key_prefix}_open"):
+        st.session_state[opened_key] = True
+    if not st.session_state.get(opened_key):
         return
 
+    source, *features = RANKED_PRODUCT_FEATURES[item_id]
     st.subheader("제품 특징")
-    st.write("셀리맥스 공식 설명에 따르면 15mL 부스터에 레티날 0.1%, 매트릭실 3%, 판테놀 1%가 들어 있습니다.")
-    st.write("브랜드는 잔주름, 모공이 도드라져 보이는 피부, 고르지 않은 피부결과 탄력 관리를 위한 제품으로 소개합니다.")
-    st.markdown(f"[셀리맥스 공식 상품 설명]({SUMMARY_PRODUCT_SOURCE})")
+    for feature in features:
+        st.write(feature)
+    st.markdown(f"[{brand} 공식 상품 설명]({source})")
     st.caption("사용 권한이 있는 일본어 리뷰 파일을 올리면 최대 50건을 분석할 수 있습니다.")
     records = _load_ranked_product_reviews(
-        SUMMARY_PRODUCT_ID, product_name, key_prefix="qoo10_first_summary", for_summary=True,
+        item_id, f"{brand} {name}", key_prefix="qoo10_summary", for_summary=True,
     )
     if records is None:
-        st.session_state.pop("qoo10_first_summary_result", None)
+        st.session_state.pop(result_key, None)
         return
     if not records:
-        st.session_state.pop("qoo10_first_summary_result", None)
+        st.session_state.pop(result_key, None)
         st.info("선택한 상품과 일치하는 리뷰 원문이 없습니다. 상품 번호와 리뷰 원문 열을 확인해 주세요.")
         return
 
     texts = [record.original_text for record in records]
     snapshot = sha256(json.dumps(texts, ensure_ascii=False).encode()).hexdigest()
-    stored = st.session_state.get("qoo10_first_summary_result")
+    stored = st.session_state.get(result_key)
     if stored and stored[0] != snapshot:
-        st.session_state.pop("qoo10_first_summary_result", None)
+        st.session_state.pop(result_key, None)
         stored = None
     permitted = st.checkbox(
         "이 리뷰의 분석 권한이 있으며, 리뷰 본문을 Upstage Solar에 보내는 데 동의합니다.",
-        key=f"qoo10_first_summary_permission_{snapshot}",
+        key=f"{key_prefix}_permission_{snapshot}",
     )
     if not permitted:
-        st.session_state.pop("qoo10_first_summary_result", None)
+        st.session_state.pop(result_key, None)
         return
-    if st.button("리뷰 분석하기", key="qoo10_first_summary_analyze"):
-        st.session_state.pop("qoo10_first_summary_result", None)
+    if st.button("리뷰 분석하기", key=f"{key_prefix}_analyze"):
+        st.session_state.pop(result_key, None)
         summary = run_feature(summarize_ranked_reviews, records, model=model)
         stored = (snapshot, summary) if summary is not None else None
         if stored is not None:
-            st.session_state["qoo10_first_summary_result"] = stored
+            st.session_state[result_key] = stored
     if stored is None:
         return
 
@@ -259,8 +291,8 @@ def _render_skincare_rankings(model, run_feature) -> None:
     st.caption("큐텐재팬 상품 랭킹은 판매 수량, 매출액, 서비스 포인트 등을 종합해 정합니다.")
     for rank, (brand, name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
         st.link_button(f"{rank}위 {brand} · {name} · {BRAND_COUNTRIES[brand]}", f"{QOO10_PRODUCT_DETAIL}{item_id}")
-        if rank == 1 and item_id == SUMMARY_PRODUCT_ID:
-            _render_first_place_summary(f"{brand} {name}", model, run_feature)
+        if item_id in RANKED_PRODUCT_FEATURES:
+            _render_ranked_product_summary(brand, name, item_id, model, run_feature)
     st.link_button("공식 기초화장품 상품 랭킹 열기", SKINCARE_RANKING_URL)
 
     st.subheader("스킨케어 브랜드 랭킹 1~5위")

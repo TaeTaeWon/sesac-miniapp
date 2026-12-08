@@ -15,6 +15,82 @@ from qoo10 import (
 
 
 class Qoo10Tests(unittest.TestCase):
+    def test_ranked_summaries_show_only_the_selected_products_official_features(self):
+        from qoo10_page import _render_search
+
+        for item_id, brand, marker in (
+            ("775669909", "메디큐브", "AHA"),
+            ("1114201571", "아누아", "히알루론산"),
+            ("1209956999", "셀리맥스", "듀얼"),
+            ("1079609281", "에스트라", "세라마이드"),
+        ):
+            with self.subTest(item_id=item_id), patch("qoo10_page.st") as ui:
+                ui.session_state = {}
+                ui.text_input.return_value = "스킨케어"
+                ui.form_submit_button.return_value = True
+                ui.button.side_effect = lambda label, *, key: key == f"qoo10_summary_{item_id}_open"
+                ui.file_uploader.return_value = None
+                runner = Mock()
+
+                _render_search("demo-model", runner, assignment_only=True)
+
+                self.assertEqual(ui.button.call_count, 5)
+                ui.subheader.assert_any_call("제품 특징")
+                self.assertIn(marker, str(ui.write.call_args_list))
+                self.assertIn(f"{brand} 공식 상품 설명", str(ui.markdown.call_args_list))
+                self.assertTrue(ui.file_uploader.call_args.kwargs["key"].endswith(item_id))
+                runner.assert_not_called()
+
+    def test_same_review_text_and_file_id_do_not_share_permission_or_results_between_products(self):
+        from qoo10_page import _render_search
+
+        with patch("qoo10_page.st") as ui:
+            ui.session_state = {}
+            ui.text_input.return_value = "스킨케어"
+            ui.form_submit_button.return_value = True
+            ui.button.side_effect = lambda label, *, key: key in {
+                "qoo10_summary_775669909_open", "qoo10_summary_1114201571_open", "qoo10_summary_775669909_analyze",
+            }
+            uploaded = ui.file_uploader.return_value
+            uploaded.name = "mixed.csv"
+            uploaded.file_id = "same-file"
+            uploaded.getvalue.return_value = (
+                "商品番号,レビュー内容\n775669909,使いやすいです。\n1114201571,使いやすいです。"
+            ).encode()
+            ui.selectbox.side_effect = ["レビュー内容", "商品番号"] * 2
+            ui.checkbox.side_effect = [True, False]
+            runner = Mock(return_value={"strengths": [("사용감", 1)], "drawbacks": [], "popularity_factors": []})
+
+            _render_search("demo-model", runner, assignment_only=True)
+
+            runner.assert_called_once()
+            reviews = runner.call_args.args[1]
+            self.assertEqual(len(reviews), 1)
+            self.assertIn("775669909", reviews[0].source_url)
+            keys = [call.kwargs["key"] for call in ui.checkbox.call_args_list]
+            self.assertEqual(len(set(keys)), 2)
+            self.assertEqual(sum("분석한 리뷰 1건" in call.args[0] for call in ui.caption.call_args_list), 1)
+
+    def test_summary_does_not_accept_unfiltered_reviews_when_product_column_is_available(self):
+        from qoo10_page import _render_ranked_product_summary
+
+        with patch("qoo10_page.st") as ui:
+            ui.session_state = {}
+            ui.button.return_value = True
+            uploaded = ui.file_uploader.return_value
+            uploaded.name = "mixed.csv"
+            uploaded.file_id = "mixed"
+            uploaded.getvalue.return_value = "商品番号,レビュー内容\n1106927169,別の商品です。".encode()
+            runner = Mock()
+
+            for selected_column in (None, "商品番号"):
+                ui.selectbox.side_effect = ["レビュー内容", selected_column]
+                _render_ranked_product_summary("메디큐브", "제로 모공 패드", "775669909", "demo-model", runner)
+
+            ui.checkbox.assert_not_called()
+            runner.assert_not_called()
+            self.assertIn("일치하는 리뷰 원문이 없습니다", ui.info.call_args.args[0])
+
     def test_first_place_summary_shows_official_features_without_reviews(self):
         from qoo10_page import _render_search
 
@@ -22,7 +98,7 @@ class Qoo10Tests(unittest.TestCase):
             ui.session_state = {}
             ui.text_input.return_value = "스킨케어"
             ui.form_submit_button.return_value = True
-            ui.button.return_value = True
+            ui.button.side_effect = lambda label, *, key: key == "qoo10_summary_1106927169_open"
             ui.file_uploader.return_value = None
             runner = Mock()
             _render_search("demo-model", runner, assignment_only=True)
@@ -41,7 +117,9 @@ class Qoo10Tests(unittest.TestCase):
             ui.session_state = {}
             ui.text_input.return_value = "스킨케어"
             ui.form_submit_button.return_value = True
-            ui.button.side_effect = [True, False, True]
+            ui.button.side_effect = lambda label, *, key: key in {
+                "qoo10_summary_1106927169_open", "qoo10_summary_1106927169_analyze",
+            }
             uploaded = ui.file_uploader.return_value
             uploaded.name = "reviews.csv"
             uploaded.file_id = "reviews"
