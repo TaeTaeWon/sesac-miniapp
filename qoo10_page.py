@@ -64,6 +64,17 @@ RANKED_PRODUCT_FEATURES = {
         "브랜드는 건조하고 민감한 피부의 보습과 피부 장벽 관리를 위한 크림으로 소개합니다. 세트 구성은 상세 링크에서 확인할 수 있습니다.",
     ),
 }
+PUBLIC_REVIEW_SUMMARIES = {
+    "1106927169": (
+        "2026-12-08",
+        50,
+        (
+            ("긍정", "탄력이 느껴지거나 잔주름과 모공이 덜 도드라져 보였다는 반응이 있었습니다. 할인 때 재구매하거나 증정품에 만족한 후기도 여러 건 있었습니다."),
+            ("부정", "초반에 따끔거렸다는 후기가 있었고, 민감한 피부에는 자극이 강했다고 느낀 경우도 있었습니다."),
+            ("중립", "막 받았거나 사용한 지 얼마 지나지 않아 효과는 아직 판단하기 어렵다는 후기가 많았습니다."),
+        ),
+    ),
+}
 SKINCARE_RANKING_BRANDS = (
     ("아누아", "66607"),
     ("에스트라", "105367"),
@@ -229,6 +240,13 @@ def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, r
     for feature in features:
         st.write(feature)
     st.markdown(f"[{brand} 공식 상품 설명]({source})")
+    if item_id in PUBLIC_REVIEW_SUMMARIES:
+        checked_on, count, findings = PUBLIC_REVIEW_SUMMARIES[item_id]
+        st.subheader("구매자 반응 요약")
+        st.caption(f"리뷰 확인일 {checked_on} · 분석 {count}건 · 큐텐재팬 공개 리뷰 최신순 표본")
+        for sentiment, finding in findings:
+            st.markdown(f"**{sentiment}** · {finding}")
+        st.markdown(f"[큐텐재팬 상품 페이지에서 리뷰 확인]({QOO10_PRODUCT_DETAIL}{item_id})")
     st.caption("사용 권한이 있는 일본어 리뷰 파일을 올리면 최대 50건을 분석할 수 있습니다.")
     records = _load_ranked_product_reviews(
         item_id, f"{brand} {name}", key_prefix="qoo10_summary", for_summary=True,
