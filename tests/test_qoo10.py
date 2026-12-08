@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -14,6 +15,76 @@ from qoo10 import (
 
 
 class Qoo10Tests(unittest.TestCase):
+    def test_first_place_summary_shows_official_features_without_reviews(self):
+        from qoo10_page import _render_search
+
+        with patch("qoo10_page.st") as ui:
+            ui.session_state = {}
+            ui.text_input.return_value = "스킨케어"
+            ui.form_submit_button.return_value = True
+            ui.button.return_value = True
+            ui.file_uploader.return_value = None
+            runner = Mock()
+            _render_search("demo-model", runner, assignment_only=True)
+
+            self.assertEqual(ui.button.call_args.args[0], "상품·리뷰 요약 보기")
+            ui.subheader.assert_any_call("제품 특징")
+            self.assertIn("0.1%", str(ui.write.call_args_list))
+            self.assertIn("goodscode=1106927169", str(ui.link_button.call_args_list))
+            self.assertNotIn("인기 요인 추정", str(ui.subheader.call_args_list))
+            runner.assert_not_called()
+
+    def test_first_place_summary_requires_permission_and_counts_only_matching_reviews(self):
+        from qoo10_page import _render_search
+
+        with patch("qoo10_page.st") as ui:
+            ui.session_state = {}
+            ui.text_input.return_value = "스킨케어"
+            ui.form_submit_button.return_value = True
+            ui.button.side_effect = [True, False, True]
+            uploaded = ui.file_uploader.return_value
+            uploaded.name = "reviews.csv"
+            uploaded.file_id = "reviews"
+            rows = ["商品番号,レビュー内容", "775669909,別の商品のレビュー", "1106927169,"]
+            rows.extend(f"1106927169,使いやすかったです。{index}" for index in range(54))
+            uploaded.getvalue.return_value = "\n".join(rows).encode()
+            ui.selectbox.side_effect = ["レビュー内容", "商品番号"] * 2
+            ui.checkbox.side_effect = [False, True]
+            runner = Mock(return_value={"strengths": [("사용감", 2)], "drawbacks": [], "popularity_factors": []})
+
+            _render_search("demo-model", runner, assignment_only=True)
+            runner.assert_not_called()
+            ui.form_submit_button.return_value = False
+            _render_search("demo-model", runner, assignment_only=True)
+
+            reviews = runner.call_args.args[1]
+            self.assertEqual(len(reviews), 50)
+            self.assertTrue(all("使いやすかった" in review.original_text for review in reviews))
+            self.assertIn("분석한 리뷰 50건", str(ui.caption.call_args_list))
+            ui.markdown.assert_any_call("**인기 요인 추정**")
+
+    def test_ranked_review_summary_counts_unique_evidence_and_omits_single_popularity_mentions(self):
+        from qoo10 import summarize_ranked_reviews
+
+        reviews = product_reviews([
+            Listing("상점", "브랜드", "세럼", "15mL", 1, "", "https://www.qoo10.jp/g/1106927169",
+                    "使いやすかったです。\n刺激を感じました。")
+        ])
+        payload = {
+            "strengths": [{"label": "사용감", "review_ids": [1, 1]}],
+            "drawbacks": [{"label": "자극감", "review_ids": [2]}],
+            "popularity_factors": [{"label": "추천", "review_ids": [1]}],
+        }
+        with patch("qoo10._solar_json", return_value=payload) as solar:
+            result = summarize_ranked_reviews(reviews, model="demo-model")
+            self.assertEqual(result, {
+                "strengths": [("사용감", 1)], "drawbacks": [("자극감", 1)], "popularity_factors": [],
+            })
+            self.assertEqual([entry["id"] for entry in json.loads(solar.call_args.args[1])], [1, 2])
+            payload["drawbacks"][0]["review_ids"] = [3]
+            with self.assertRaises(ValueError):
+                summarize_ranked_reviews(reviews, model="demo-model")
+
     def test_direct_product_link_does_not_require_listing_registration(self):
         from qoo10_page import _render_product_url
 
@@ -85,6 +156,7 @@ class Qoo10Tests(unittest.TestCase):
             ui.session_state = {}
             ui.text_input.return_value = " 스킨케어 "
             ui.form_submit_button.return_value = True
+            ui.button.return_value = False
             ui.file_uploader.return_value = None
             ui.selectbox.return_value = None
             run_feature = Mock(return_value="スキンケア")
@@ -115,6 +187,7 @@ class Qoo10Tests(unittest.TestCase):
                 ui.session_state = {}
                 ui.text_input.return_value = query
                 ui.form_submit_button.return_value = True
+                ui.button.return_value = False
                 _render_search("demo-model", Mock(return_value=keyword), assignment_only=True)
 
                 self.assertIn(keyword, ui.text.call_args.args[0])

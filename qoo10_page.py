@@ -1,12 +1,15 @@
 """Streamlit Qoo10 상품 검색 및 리뷰 분석 데모."""
 
+import json
 from dataclasses import replace
+from hashlib import sha256
 
 import streamlit as st
 
-from intake import BATCH_SIZE, CollectionMetadata, guess_column, read_comment_file, records_from_dataframe
+from intake import BATCH_SIZE, CollectionMetadata, CommentRecord, guess_column, read_comment_file, records_from_dataframe
 from qoo10 import (
     PERSONAS,
+    REVIEW_SUMMARY_CHARACTER_LIMIT,
     Listing,
     analyze_reviews,
     group_listings,
@@ -16,6 +19,7 @@ from qoo10 import (
     report_from_payload,
     saved_search_products,
     search_url,
+    summarize_ranked_reviews,
     translate_query,
 )
 
@@ -26,6 +30,8 @@ SKINCARE_BRAND_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/mobile/special/brand
 SKINCARE_RANKING_CHECKED_ON = "2026-12-08"
 QOO10_PRODUCT_DETAIL = "https://m.qoo10.jp/gmkt.inc/Mobile/Goods/goods.aspx?goodscode="
 QOO10_BRAND_DETAIL = "https://www.qoo10.jp/gmkt.inc/Mobile/Search/Brand.aspx?brandno="
+SUMMARY_PRODUCT_ID = "1106927169"
+SUMMARY_PRODUCT_SOURCE = "https://celimax.com/products/celimax-the-vita-a-retinal-shot-tightening-booster-15ml"
 SKINCARE_RANKING_PRODUCTS = (
     ("셀리맥스", "더 비타 레티날샷 타이트닝 부스터 15mL", "1106927169"),
     ("메디큐브", "제로 모공 패드", "775669909"),
@@ -118,53 +124,8 @@ def _render_ranked_product_reviews() -> None:
     _, _, item_id = SKINCARE_RANKING_PRODUCTS[selected]
     url = f"{QOO10_PRODUCT_DETAIL}{item_id}"
     st.link_button("선택한 상품 상세 열기", url)
-    uploaded = st.file_uploader(
-        "일본어 리뷰 파일",
-        type=["xlsx", "csv"],
-        max_upload_size=20,
-        help="QSM에서 받은 XLSX 또는 사용 권한이 있는 XLSX·CSV 파일을 올려 주세요.",
-        key=f"qoo10_ranked_review_file_{item_id}",
-    )
-    if uploaded is None:
-        st.info("선택한 상품의 리뷰 파일을 올리면 일본어 원문을 최대 50건 표시합니다.")
-        return
-
-    try:
-        frame = read_comment_file(uploaded.name, uploaded.getvalue())
-    except ValueError as error:
-        st.warning(str(error))
-        return
-    if frame.empty:
-        st.info("리뷰 0건 표시 · 파일에 읽을 수 있는 리뷰가 없습니다.")
-        return
-
-    columns = list(frame.columns)
-    widget_key = f"{item_id}_{uploaded.file_id}"
-    text_default = guess_column(columns, ("レビュー内容", "レビュー本文", "レビュー", "리뷰 본문", "리뷰", "review_text", "review"))
-    item_default = guess_column(columns, ("商品番号", "商品コード", "상품번호", "상품코드", "goodscode", "item_id", "product_id"))
-    text_column = st.selectbox(
-        "리뷰 원문 열", columns, index=columns.index(text_default) if text_default is not None else None,
-        key=f"qoo10_ranked_review_text_{widget_key}",
-    )
-    item_column = st.selectbox(
-        "상품 번호 열", columns, index=columns.index(item_default) if item_default is not None else None,
-        help=f"큐텐재팬 상품 번호 {item_id}에 해당하는 행만 표시합니다. 상품 번호가 없으면 아래에서 파일의 범위를 확인해 주세요.",
-        key=f"qoo10_ranked_review_item_{widget_key}",
-    )
-    if text_column is None:
-        return
-    if item_column is None:
-        if not st.checkbox("파일의 리뷰가 모두 선택한 상품에 해당합니다.", key=f"qoo10_ranked_review_scope_{widget_key}"):
-            return
-    else:
-        item_numbers = frame[item_column].astype("string").str.strip().str.replace(r"\.0+$", "", regex=True)
-        frame = frame.loc[item_numbers.eq(item_id).fillna(False)]
-
-    metadata = CollectionMetadata(source="Qoo10", source_url=url, industry="뷰티", product_name=product_labels[selected])
-    try:
-        records = records_from_dataframe(frame, metadata, text_column=text_column).records[:BATCH_SIZE]
-    except ValueError as error:
-        st.warning(str(error))
+    records = _load_ranked_product_reviews(item_id, product_labels[selected], key_prefix="qoo10_ranked_review")
+    if records is None:
         return
     st.caption(f"리뷰 {len(records)}건 표시")
     if not records:
@@ -173,12 +134,133 @@ def _render_ranked_product_reviews() -> None:
         st.text(f"{index}. {record.original_text}")
 
 
-def _render_skincare_rankings() -> None:
+def _load_ranked_product_reviews(
+    item_id: str, product_name: str, *, key_prefix: str, for_summary: bool = False,
+) -> list[CommentRecord] | None:
+    uploaded = st.file_uploader(
+        "일본어 리뷰 파일",
+        type=["xlsx", "csv"],
+        max_upload_size=20,
+        help=(
+            "사용 권한이 있는 XLSX·CSV 파일을 올려 주세요. 리뷰 본문에서 이름과 연락처 등 개인정보는 제거해 주세요."
+            if for_summary else "QSM에서 받은 XLSX 또는 사용 권한이 있는 XLSX·CSV 파일을 올려 주세요."
+        ),
+        key=f"{key_prefix}_file_{item_id}",
+    )
+    if uploaded is None:
+        if not for_summary:
+            st.info("선택한 상품의 리뷰 파일을 올리면 일본어 원문을 최대 50건 표시합니다.")
+        return None
+
+    try:
+        frame = read_comment_file(uploaded.name, uploaded.getvalue())
+    except ValueError as error:
+        st.warning(str(error))
+        return None
+    if frame.empty:
+        st.info("파일에 읽을 수 있는 리뷰가 없습니다." if for_summary else "리뷰 0건 표시 · 파일에 읽을 수 있는 리뷰가 없습니다.")
+        return None
+
+    columns = list(frame.columns)
+    widget_key = f"{item_id}_{uploaded.file_id}"
+    text_default = guess_column(columns, ("レビュー内容", "レビュー本文", "レビュー", "리뷰 본문", "리뷰", "review_text", "review"))
+    item_default = guess_column(columns, ("商品番号", "商品コード", "상품번호", "상품코드", "goodscode", "item_id", "product_id"))
+    text_column = st.selectbox(
+        "리뷰 원문 열", columns, index=columns.index(text_default) if text_default is not None else None,
+        key=f"{key_prefix}_text_{widget_key}",
+    )
+    item_column = st.selectbox(
+        "상품 번호 열", columns, index=columns.index(item_default) if item_default is not None else None,
+        help=f"큐텐재팬 상품 번호 {item_id}에 해당하는 행만 표시합니다. 상품 번호가 없으면 아래에서 파일의 범위를 확인해 주세요.",
+        key=f"{key_prefix}_item_{widget_key}",
+    )
+    if text_column is None:
+        return None
+    if item_column is None:
+        if not st.checkbox("파일의 리뷰가 모두 선택한 상품에 해당합니다.", key=f"{key_prefix}_scope_{widget_key}"):
+            return None
+    else:
+        item_numbers = frame[item_column].astype("string").str.strip().str.replace(r"\.0+$", "", regex=True)
+        frame = frame.loc[item_numbers.eq(item_id).fillna(False)]
+
+    metadata = CollectionMetadata(
+        source="Qoo10", source_url=f"{QOO10_PRODUCT_DETAIL}{item_id}", industry="뷰티", product_name=product_name,
+    )
+    try:
+        return records_from_dataframe(frame, metadata, text_column=text_column).records[:BATCH_SIZE]
+    except ValueError as error:
+        st.warning(str(error))
+        return None
+
+
+def _render_first_place_summary(product_name: str, model, run_feature) -> None:
+    if st.button("상품·리뷰 요약 보기", key="qoo10_first_summary_open"):
+        st.session_state["qoo10_first_summary_opened"] = True
+    if not st.session_state.get("qoo10_first_summary_opened"):
+        return
+
+    st.subheader("제품 특징")
+    st.write("셀리맥스 공식 설명에 따르면 15mL 부스터에 레티날 0.1%, 매트릭실 3%, 판테놀 1%가 들어 있습니다.")
+    st.write("브랜드는 잔주름, 모공이 도드라져 보이는 피부, 고르지 않은 피부결과 탄력 관리를 위한 제품으로 소개합니다.")
+    st.markdown(f"[셀리맥스 공식 상품 설명]({SUMMARY_PRODUCT_SOURCE})")
+    st.caption("사용 권한이 있는 일본어 리뷰 파일을 올리면 최대 50건을 분석할 수 있습니다.")
+    records = _load_ranked_product_reviews(
+        SUMMARY_PRODUCT_ID, product_name, key_prefix="qoo10_first_summary", for_summary=True,
+    )
+    if records is None:
+        st.session_state.pop("qoo10_first_summary_result", None)
+        return
+    if not records:
+        st.session_state.pop("qoo10_first_summary_result", None)
+        st.info("선택한 상품과 일치하는 리뷰 원문이 없습니다. 상품 번호와 리뷰 원문 열을 확인해 주세요.")
+        return
+
+    texts = [record.original_text for record in records]
+    snapshot = sha256(json.dumps(texts, ensure_ascii=False).encode()).hexdigest()
+    stored = st.session_state.get("qoo10_first_summary_result")
+    if stored and stored[0] != snapshot:
+        st.session_state.pop("qoo10_first_summary_result", None)
+        stored = None
+    permitted = st.checkbox(
+        "이 리뷰의 분석 권한이 있으며, 리뷰 본문을 Upstage Solar에 보내는 데 동의합니다.",
+        key=f"qoo10_first_summary_permission_{snapshot}",
+    )
+    if not permitted:
+        st.session_state.pop("qoo10_first_summary_result", None)
+        return
+    if st.button("리뷰 분석하기", key="qoo10_first_summary_analyze"):
+        st.session_state.pop("qoo10_first_summary_result", None)
+        summary = run_feature(summarize_ranked_reviews, records, model=model)
+        stored = (snapshot, summary) if summary is not None else None
+        if stored is not None:
+            st.session_state["qoo10_first_summary_result"] = stored
+    if stored is None:
+        return
+
+    st.caption(f"분석한 리뷰 {len(records)}건 · 업로드한 파일 기준")
+    if any(len(text) > REVIEW_SUMMARY_CHARACTER_LIMIT // len(records) for text in texts):
+        st.caption("긴 리뷰는 앞부분을 사용해 요약했습니다.")
+    for key, heading, empty_message in (
+        ("strengths", "장점", "리뷰에서 뚜렷한 장점을 찾지 못했습니다."),
+        ("drawbacks", "단점", "리뷰에서 뚜렷한 단점을 찾지 못했습니다."),
+        ("popularity_factors", "인기 요인 추정", "두 건 이상에서 공통으로 언급한 구매·재구매 이유가 없습니다."),
+    ):
+        st.markdown(f"**{heading}**")
+        if not stored[1][key]:
+            st.caption(empty_message)
+        for label, count in stored[1][key]:
+            st.text(f"• {label} · {count}건")
+    st.caption("인기 요인은 업로드한 리뷰에서 추정한 내용입니다. 큐텐재팬의 순위 산정 근거와는 별개입니다.")
+
+
+def _render_skincare_rankings(model, run_feature) -> None:
     st.caption(f"순위 확인일 {SKINCARE_RANKING_CHECKED_ON} · 확인한 순위를 표시합니다. 최신 순위는 공식 페이지에서 확인할 수 있습니다.")
     st.subheader("기초화장품 상품 랭킹 1~5위")
     st.caption("큐텐재팬 상품 랭킹은 판매 수량, 매출액, 서비스 포인트 등을 종합해 정합니다.")
     for rank, (brand, name, item_id) in enumerate(SKINCARE_RANKING_PRODUCTS, start=1):
         st.link_button(f"{rank}위 {brand} · {name} · {BRAND_COUNTRIES[brand]}", f"{QOO10_PRODUCT_DETAIL}{item_id}")
+        if rank == 1 and item_id == SUMMARY_PRODUCT_ID:
+            _render_first_place_summary(f"{brand} {name}", model, run_feature)
     st.link_button("공식 기초화장품 상품 랭킹 열기", SKINCARE_RANKING_URL)
 
     st.subheader("스킨케어 브랜드 랭킹 1~5위")
@@ -209,7 +291,7 @@ def _render_search(model, run_feature, *, assignment_only: bool = False) -> None
         _, keyword = result
         st.text(f"일본어 검색어  {keyword}")
         if keyword == "スキンケア":
-            _render_skincare_rankings()
+            _render_skincare_rankings(model, run_feature)
             if not assignment_only:
                 _render_ranked_product_reviews()
             return
