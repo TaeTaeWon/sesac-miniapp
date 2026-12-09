@@ -58,13 +58,22 @@ class Qoo10Tests(unittest.TestCase):
         self.assertEqual(sum(caption.value == "공식 기초화장품 1~200위에 없음" for caption in app.caption), 3)
         self.assertTrue(any("2026-12-08 15:49" in caption.value for caption in app.caption))
 
-        for item_id, counts in (("1095043950", (41, 1, 8)), ("1095044043", (42, 2, 6)), ("1085150351", (34, 3, 13))):
+        for item_id, counts, aspects in (
+            ("1095043950", (41, 1, 8), [(17, 0, 0), (3, 0, 0), (18, 1, 4), (6, 0, 0), (8, 0, 0), (0, 0, 0)]),
+            ("1095044043", (42, 2, 6), [(19, 0, 1), (3, 0, 0), (21, 0, 5), (4, 1, 0), (8, 0, 0), (1, 1, 0)]),
+            ("1085150351", (34, 3, 13), [(10, 0, 1), (6, 0, 0), (9, 0, 3), (1, 0, 0), (8, 1, 1), (0, 4, 0)]),
+        ):
             with self.subTest(item_id=item_id):
                 button = app.button(key=f"qoo10_summary_{item_id}_open")
                 button.click().run()
                 self.assertTrue(any("리뷰 확인일 2026-12-08 · 분석 50건" in caption.value for caption in app.caption))
                 for label, count in zip(("긍정", "부정", "중립"), counts):
                     self.assertTrue(any(entry.value.startswith(f"**{label} {count}건**") for entry in app.markdown))
+                self.assertEqual(len(app.table), 1)
+                table = app.table[0].value
+                self.assertEqual(table["측면"].tolist(), ["제형·사용감", "보습감", "체감 효과", "자극·피부 적합성", "향", "용기·사용 편의"])
+                self.assertEqual(list(table[["긍정", "부정", "중립"]].itertuples(index=False, name=None)), aspects)
+                self.assertTrue(table["요약"].str.len().gt(0).all())
                 app.button(key=f"qoo10_summary_{item_id}_open").click().run()
         self.assertFalse(app.exception)
 
