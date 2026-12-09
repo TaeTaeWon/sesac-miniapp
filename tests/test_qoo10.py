@@ -110,7 +110,7 @@ class Qoo10Tests(unittest.TestCase):
         self.assertEqual(len(app.get("file_uploader")), 0)
         self.assertFalse(app.exception)
 
-    def test_celimax_summary_shows_aspects_from_the_same_sample_and_keeps_overall_counts(self):
+    def test_ranked_summaries_show_aspects_from_the_same_sample_and_keep_overall_counts(self):
         app = AppTest.from_file("../app.py").run()
         next(field for field in app.text_input if field.label == "한국어 상품 검색어").set_value("스킨케어")
         next(button for button in app.button if button.label == "일본어로 검색").click().run()
@@ -126,8 +126,23 @@ class Qoo10Tests(unittest.TestCase):
         ])
         self.assertTrue(table["요약"].str.len().gt(0).all())
         app.button(key="qoo10_summary_1106927169_open").click().run()
-        app.button(key="qoo10_summary_775669909_open").click().run()
-        self.assertFalse(app.table)
+        for item_id, overall, aspects in (
+            ("775669909", (38, 1, 11), [(9, 0, 1), (2, 0, 0), (20, 2, 4), (3, 0, 0), (1, 0, 1), (1, 0, 0)]),
+            ("1114201571", (38, 0, 12), [(7, 0, 0), (12, 0, 0), (4, 0, 2), (3, 0, 0), (0, 0, 0), (0, 0, 0)]),
+            ("1209956999", (28, 8, 14), [(7, 0, 0), (11, 1, 0), (8, 0, 16), (10, 1, 0), (0, 0, 1), (1, 11, 1)]),
+            ("1079609281", (44, 1, 5), [(18, 0, 1), (21, 0, 0), (7, 0, 0), (6, 0, 0), (1, 1, 0), (0, 0, 0)]),
+        ):
+            with self.subTest(item_id=item_id):
+                key = f"qoo10_summary_{item_id}_open"
+                app.button(key=key).click().run()
+                for label, count in zip(("긍정", "부정", "중립"), overall, strict=True):
+                    self.assertTrue(any(entry.value.startswith(f"**{label} {count}건**") for entry in app.markdown))
+                self.assertEqual(len(app.table), 1)
+                result = app.table[0].value
+                self.assertEqual(result["측면"].tolist(), table["측면"].tolist())
+                self.assertEqual(list(result[["긍정", "부정", "중립"]].itertuples(index=False, name=None)), aspects)
+                self.assertTrue(result["요약"].str.len().gt(0).all())
+                app.button(key=key).click().run()
         self.assertFalse(app.exception)
 
     def test_ranked_summaries_show_only_the_selected_products_official_features(self):
