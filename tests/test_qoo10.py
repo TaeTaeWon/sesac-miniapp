@@ -110,6 +110,26 @@ class Qoo10Tests(unittest.TestCase):
         self.assertEqual(len(app.get("file_uploader")), 0)
         self.assertFalse(app.exception)
 
+    def test_celimax_summary_shows_aspects_from_the_same_sample_and_keeps_overall_counts(self):
+        app = AppTest.from_file("../app.py").run()
+        next(field for field in app.text_input if field.label == "한국어 상품 검색어").set_value("스킨케어")
+        next(button for button in app.button if button.label == "일본어로 검색").click().run()
+        app.button(key="qoo10_summary_1106927169_open").click().run()
+
+        for label, count in (("긍정", 26), ("부정", 1), ("중립", 23)):
+            self.assertTrue(any(entry.value.startswith(f"**{label} {count}건**") for entry in app.markdown))
+        self.assertEqual(len(app.table), 1)
+        table = app.table[0].value
+        self.assertEqual(list(table[["측면", "긍정", "부정", "중립"]].itertuples(index=False, name=None)), [
+            ("제형·사용감", 1, 0, 0), ("보습감", 0, 0, 0), ("체감 효과", 11, 0, 15),
+            ("자극·피부 적합성", 5, 3, 0), ("향", 1, 0, 0), ("용기·사용 편의", 1, 0, 0),
+        ])
+        self.assertTrue(table["요약"].str.len().gt(0).all())
+        app.button(key="qoo10_summary_1106927169_open").click().run()
+        app.button(key="qoo10_summary_775669909_open").click().run()
+        self.assertFalse(app.table)
+        self.assertFalse(app.exception)
+
     def test_ranked_summaries_show_only_the_selected_products_official_features(self):
         from qoo10_page import _render_search
 

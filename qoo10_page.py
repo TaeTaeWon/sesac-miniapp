@@ -165,6 +165,17 @@ PUBLIC_REVIEW_SUMMARIES = {
         ),
     ),
 }
+# 2026-12-08 전체 반응 요약에 사용한 동일한 공개 후기 50건을 측면별로 재분류했습니다.
+PUBLIC_REVIEW_ASPECTS = {
+    "1106927169": (
+        ("제형·사용감", 1, 0, 0, "끈적임이 적고 산뜻하게 발린다는 반응이 있었습니다."),
+        ("보습감", 0, 0, 0, "제품의 보습감을 평가한 후기는 없었습니다."),
+        ("체감 효과", 11, 0, 15, "탄력이 느껴지거나 잔주름·모공이 덜 도드라져 보였다는 반응이 있었습니다. 효과를 기대하거나 더 지켜보겠다는 의견도 있었습니다."),
+        ("자극·피부 적합성", 5, 3, 0, "따가움이나 피부 트러블 없이 썼다는 반응과, 초기에 따끔했거나 민감한 피부에 자극이 강했다는 반응이 있었습니다."),
+        ("향", 1, 0, 0, "거슬리는 향이 없었다는 반응이 있었습니다."),
+        ("용기·사용 편의", 1, 0, 0, "튜브형이라 휴대하기 편하다는 반응이 있었습니다."),
+    ),
+}
 SKINCARE_RANKING_BRANDS = (
     ("아누아", "66607"),
     ("에스트라", "105367"),
@@ -351,6 +362,14 @@ def _render_ranked_product_summary(brand: str, name: str, item_id: str, model, r
         st.caption("별점 대신 본문의 주된 반응을 기준으로 후기당 한 범주에 분류했습니다. 사용 전 기대나 판단 유보가 중심이면 중립으로 분류했습니다.")
         for sentiment, sentiment_count, finding in findings:
             st.markdown(f"**{sentiment} {sentiment_count}건** · {finding}")
+        aspects = PUBLIC_REVIEW_ASPECTS.get(item_id)
+        if aspects:
+            st.subheader("측면별 리뷰 반응")
+            st.caption(f"위와 같은 리뷰 {count}건을 분류했습니다. 한 리뷰가 여러 측면에 포함될 수 있으며, 언급이 없는 측면은 집계하지 않습니다.")
+            st.table([
+                {"측면": aspect, "긍정": positive, "부정": negative, "중립": neutral, "요약": summary}
+                for aspect, positive, negative, neutral, summary in aspects
+            ])
         st.markdown(f"[큐텐재팬 상품 페이지에서 리뷰 확인]({QOO10_PRODUCT_DETAIL}{item_id})")
     else:
         st.info("이 상품에 대해 미리 확인한 리뷰 요약이 없습니다.")
