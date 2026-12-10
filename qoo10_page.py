@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from hashlib import sha256
+from pathlib import Path
 from unicodedata import normalize
 
 import streamlit as st
@@ -26,6 +27,7 @@ from qoo10 import (
 
 
 REVIEW_SEPARATORS = {"line": "한 줄마다 리뷰 한 건", "auto": "Qoo10 별점·날짜 또는 빈 줄로 구분"}
+APPROVED_SEARCH_CATALOG = Path(__file__).resolve().parent / "data" / "approved_search_products.json"
 SKINCARE_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/Mobile/Bestsellers/Default.aspx?group_code=2&category=220000159"
 SKINCARE_BRAND_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/mobile/special/brandlist.aspx"
 SKINCARE_RANKING_CHECKED_ON = "2026-12-08"
@@ -527,6 +529,40 @@ def _search_token(value: str) -> str:
     return "".join(char for char in normalize("NFKC", value).casefold() if char.isalnum())
 
 
+def _approved_search_matches(query: str, keyword: str) -> list[tuple[str, str]]:
+    """공개 사용이 확인된 상품 목록의 name, url, keywords 필드에서 검색합니다."""
+    try:
+        catalog = json.loads(APPROVED_SEARCH_CATALOG.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(catalog, list):
+        return []
+
+    terms = {_search_token(query), _search_token(keyword)} - {""}
+    matches = []
+    seen_items = set()
+    for product in catalog:
+        if not isinstance(product, dict):
+            continue
+        name, url, keywords = product.get("name"), product.get("url"), product.get("keywords", [])
+        if not isinstance(name, str) or not name.strip() or not isinstance(url, str) or not isinstance(keywords, list):
+            continue
+        aliases = [_search_token(value) for value in [name, *keywords] if isinstance(value, str)]
+        if not any(term in alias for term in terms for alias in aliases):
+            continue
+        try:
+            item_id = product_id(url)
+        except ValueError:
+            continue
+        if item_id in seen_items:
+            continue
+        seen_items.add(item_id)
+        matches.append((name.strip(), url.strip()))
+        if len(matches) == 5:
+            break
+    return matches
+
+
 def _matching_skincare_products(query: str) -> list[tuple[str, str, str]]:
     term = _search_token(query)
     if not term:
@@ -599,9 +635,15 @@ def _render_search(model, run_feature, *, assignment_only: bool = False) -> None
                 _render_ranked_product_reviews()
             return
 
+        related_products = _approved_search_matches(query, keyword)
+        if related_products:
+            st.subheader("앱에 등록된 관련 상품")
+            for name, url in related_products:
+                st.link_button(name, url)
+        elif assignment_only:
+            st.info("공개 사용이 확인된 목록에서 일치하는 상품을 찾지 못했습니다.")
         st.link_button("큐텐재팬에서 검색 열기", search_url(keyword))
         if assignment_only:
-            st.info("앱에서 확인한 상품 목록에 없습니다. 큐텐재팬 검색 결과에서 상품을 열고 상세 URL을 앱에 입력할 수 있습니다.")
             return
 
         st.caption("큐텐재팬 검색 페이지에서 Ctrl+S로 HTML 파일을 저장해 올리면, 저장된 순서대로 상품을 최대 5개 표시합니다.")

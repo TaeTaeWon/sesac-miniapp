@@ -384,6 +384,35 @@ class Qoo10Tests(unittest.TestCase):
                 ui.link_button.assert_called_once_with("큐텐재팬에서 검색 열기", search_url(keyword))
                 self.assertIn(keyword, ui.text.call_args.args[0])
 
+    def test_general_search_previews_at_most_five_approved_products_before_official_link(self):
+        from qoo10_page import _render_search
+
+        keyword = "保湿美容液"
+        approved_products = [
+            {"name": "허가 목록 테스트 세럼", "url": f"https://www.qoo10.jp/g/{item_id}", "keywords": [keyword]}
+            for item_id in range(1001, 1007)
+        ]
+        approved_products.insert(1, {"name": "중복", "url": "https://m.qoo10.jp/item/example/1001", "keywords": [keyword]})
+        approved_products.insert(2, {"name": "다른 주소", "url": "https://example.com/g/1002", "keywords": [keyword]})
+        approved_products.insert(3, {"name": "검색에 무관한 크림", "url": "https://www.qoo10.jp/g/1007", "keywords": ["크림"]})
+        with patch("qoo10_page.st") as ui, patch("qoo10_page.APPROVED_SEARCH_CATALOG") as catalog:
+            catalog.read_text.return_value = json.dumps(approved_products, ensure_ascii=False)
+            ui.session_state = {}
+            ui.text_input.return_value = "수분 세럼"
+            ui.form_submit_button.return_value = True
+            runner = Mock(return_value=keyword)
+            _render_search("demo-model", runner, assignment_only=True)
+
+            runner.assert_called_once()
+            self.assertEqual(runner.call_args.args[1], "수분 세럼")
+            self.assertIn(keyword, ui.text.call_args.args[0])
+            self.assertEqual(
+                [call.args for call in ui.link_button.call_args_list],
+                [("허가 목록 테스트 세럼", f"https://www.qoo10.jp/g/{item_id}") for item_id in range(1001, 1006)]
+                + [("큐텐재팬에서 검색 열기", search_url(keyword))],
+            )
+            ui.file_uploader.assert_not_called()
+
     def test_skincare_search_shows_dated_product_and_brand_rankings_without_upload(self):
         from qoo10_page import _render_search
 
