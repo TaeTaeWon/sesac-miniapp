@@ -5,9 +5,9 @@ import os
 from pathlib import Path
 
 import pandas as pd
-import requests
 import streamlit as st
 from dotenv import load_dotenv
+from openai import APIError, APIStatusError
 from pydantic import ValidationError
 
 from collectors import fetch_x_recent, fetch_youtube_comments
@@ -65,8 +65,8 @@ def feature_1(text):
 
 
 def error_text(error):
-    if isinstance(error, requests.HTTPError):
-        code = error.response.status_code
+    if isinstance(error, APIStatusError):
+        code = error.status_code
         if code == 401:
             return "Upstage 인증에 실패했습니다. UPSTAGE_API_KEY 설정을 확인해 주세요."
         if code == 429:
@@ -82,7 +82,7 @@ def run_feature(feature, *inputs, **options):
     try:
         with st.spinner("Solar 가 답을 쓰고 있습니다"):
             return feature(*inputs, **options)
-    except requests.RequestException as error:
+    except APIError as error:
         st.error(error_text(error))
     except (AttributeError, KeyError, IndexError, TypeError, ValueError):
         st.error("Solar 가 예상과 다른 응답을 돌려줬습니다. 잠시 뒤 다시 시도해 주세요.")
