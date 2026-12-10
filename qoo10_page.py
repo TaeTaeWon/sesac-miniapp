@@ -28,6 +28,14 @@ from qoo10 import (
 
 REVIEW_SEPARATORS = {"line": "한 줄마다 리뷰 한 건", "auto": "Qoo10 별점·날짜 또는 빈 줄로 구분"}
 APPROVED_SEARCH_CATALOG = Path(__file__).resolve().parent / "data" / "approved_search_products.json"
+HYDRATING_SERUM_CHECKED_ON = "2026-12-10"
+HYDRATING_SERUM_PRODUCTS = (
+    ("어나더페이스 · 펩타테놀 아쿠아 배리어 세럼 40mL", "1119957898"),
+    ("B.O.M · 히알루론산 수분 세럼 50mL", "1160325765"),
+    ("이니스프리 · 그린티 씨드 히알루론산 세럼 80mL", "860610076"),
+    ("오큐라 · 더마 하이드로 카밍 세럼 30mL", "1216928582"),
+    ("VT · CICA 2X 밸런싱 세럼 30mL", "1215058277"),
+)
 SKINCARE_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/Mobile/Bestsellers/Default.aspx?group_code=2&category=220000159"
 SKINCARE_BRAND_RANKING_URL = "https://www.qoo10.jp/gmkt.inc/mobile/special/brandlist.aspx"
 SKINCARE_RANKING_CHECKED_ON = "2026-12-08"
@@ -640,6 +648,11 @@ def _render_search(model, run_feature, *, assignment_only: bool = False) -> None
             st.subheader("앱에 등록된 관련 상품")
             for name, url in related_products:
                 st.link_button(name, url)
+        elif _search_token(query) == "수분세럼":
+            st.subheader("직접 확인한 수분 세럼")
+            st.caption(f"큐텐재팬 검색에서 고른 관련 상품 · 확인일 {HYDRATING_SERUM_CHECKED_ON}")
+            for name, item_id in HYDRATING_SERUM_PRODUCTS:
+                st.link_button(name, f"https://www.qoo10.jp/g/{item_id}")
         elif assignment_only:
             st.info("공개 사용이 확인된 목록에서 일치하는 상품을 찾지 못했습니다.")
         st.link_button("큐텐재팬에서 검색 열기", search_url(keyword))

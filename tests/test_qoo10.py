@@ -372,7 +372,7 @@ class Qoo10Tests(unittest.TestCase):
     def test_search_shows_translated_keyword_and_official_search_link(self):
         from qoo10_page import _render_search
 
-        for query, keyword in (("수분 세럼", "保湿美容液"), ("네오젠 레티놀 세럼 30mL", "ネオゼン レチノールセラム 30mL")):
+        for query, keyword in (("탄력 에센스", "ハリ美容液"), ("네오젠 레티놀 세럼 30mL", "ネオゼン レチノールセラム 30mL")):
             with self.subTest(query=query), patch("qoo10_page.st") as ui:
                 ui.session_state = {}
                 ui.text_input.return_value = query
@@ -383,6 +383,27 @@ class Qoo10Tests(unittest.TestCase):
                 translate.assert_called_once_with(query, model="demo-model")
                 ui.link_button.assert_called_once_with("큐텐재팬에서 검색 열기", search_url(keyword))
                 self.assertIn(keyword, ui.text.call_args.args[0])
+
+    def test_hydrating_serum_search_shows_five_checked_links_before_official_search(self):
+        from qoo10 import product_id
+        from qoo10_page import _render_search
+
+        for query, keyword in (("수분 세럼", "水分セラム"), ("수분세럼", "保湿美容液")):
+            with self.subTest(query=query), patch("qoo10_page.st") as ui:
+                ui.session_state = {}
+                ui.text_input.return_value = query
+                ui.form_submit_button.return_value = True
+                runner = Mock(return_value=keyword)
+                _render_search("demo-model", runner, assignment_only=True)
+
+                runner.assert_called_once()
+                self.assertIn(keyword, ui.text.call_args.args[0])
+                self.assertIn("2026-12-10", ui.caption.call_args.args[0])
+                links = [call.args for call in ui.link_button.call_args_list]
+                self.assertEqual(len(links), 6)
+                self.assertEqual(len({product_id(url) for _, url in links[:-1]}), 5)
+                self.assertEqual(links[-1], ("큐텐재팬에서 검색 열기", search_url(keyword)))
+                ui.file_uploader.assert_not_called()
 
     def test_general_search_previews_at_most_five_approved_products_before_official_link(self):
         from qoo10_page import _render_search
