@@ -79,13 +79,14 @@ class Qoo10Tests(unittest.TestCase):
 
     def test_url_opens_own_summary_independently_of_search_and_keeps_detail_link(self):
         app = AppTest.from_file("../app.py").run()
-        url = "https://www.qoo10.jp/g/1106927169"
+        item_id = "1106927169"
+        url = f"https://www.qoo10.jp/g/{item_id}"
         next(field for field in app.text_input if field.label == "큐텐재팬 상품 상세 URL").set_value(url)
         next(button for button in app.button if button.label == "상품 주소 확인").click().run()
         self.assertFalse(app.get("file_uploader"))
         next(field for field in app.text_input if field.label == "한국어 상품 검색어").set_value("셀리맥스")
         next(button for button in app.button if button.label == "일본어로 검색").click().run()
-        app.button(key="qoo10_url_summary_1106927169_open").click().run()
+        app.button(key=f"qoo10_url_summary_{item_id}_open").click().run()
         self.assertTrue(any("분석 50건" in caption.value for caption in app.caption))
         self.assertTrue(any(link.proto.url == url for link in app.get("link_button")))
         app.button(key="qoo10_summary_1106927169_open").click().run()
@@ -94,9 +95,10 @@ class Qoo10Tests(unittest.TestCase):
 
     def test_url_without_saved_summary_offers_authorized_review_file(self):
         app = AppTest.from_file("../app.py").run()
-        next(field for field in app.text_input if field.label == "큐텐재팬 상품 상세 URL").set_value("https://www.qoo10.jp/g/1030985255")
+        item_id = "1030985255"
+        next(field for field in app.text_input if field.label == "큐텐재팬 상품 상세 URL").set_value(f"https://www.qoo10.jp/g/{item_id}")
         next(button for button in app.button if button.label == "상품 주소 확인").click().run()
-        app.button(key="qoo10_url_summary_1030985255_open").click().run()
+        app.button(key=f"qoo10_url_summary_{item_id}_open").click().run()
         self.assertTrue(any("확인한 리뷰 요약이 없습니다" in message.value for message in app.info))
         self.assertEqual(len(app.get("file_uploader")), 1)
         self.assertFalse(app.exception)
@@ -266,13 +268,14 @@ class Qoo10Tests(unittest.TestCase):
     def test_first_place_summary_requires_permission_and_counts_only_matching_reviews(self):
         from qoo10_page import _render_search
 
+        item_id = "1106927169"
         with patch("qoo10_page.st") as ui:
             ui.session_state = {}
             ui.text_input.return_value = "스킨케어"
             ui.form_submit_button.return_value = True
             _click_summary_buttons(
                 ui,
-                "qoo10_summary_1106927169_open", "qoo10_summary_1106927169_analyze",
+                f"qoo10_summary_{item_id}_open", f"qoo10_summary_{item_id}_analyze",
             )
             uploaded = ui.file_uploader.return_value
             uploaded.name = "reviews.csv"
